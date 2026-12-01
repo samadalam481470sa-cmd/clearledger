@@ -31,6 +31,12 @@ Within the 32 KiB body limit, malformed JSON sent to `POST /api/payments` or `PO
 
 The response omits submitted fragments and parser positions. Parsing fails before payment acceptance or demo signing. Host, Origin and authentication checks still precede body parsing. The limit counts received bytes; an oversized body retains HTTP 422 with `Request body exceeds 32 KiB`. This change covers JSON syntax errors in these two body readers. Valid JSON still reaches existing field validation, and later service errors retain their existing classification. UTF-8 decoding behavior is unchanged.
 
+## Dashboard files
+
+Static GET requests serve regular files from `dist`; `/` selects `index.html`. Existing directories such as `/assets` and `/assets/` return a complete HTTP 404 JSON response with `{"error":"Not found"}`. Missing files and non-directory path components retain HTTP 404 with `{"error":"Build the dashboard with npm run build"}`.
+
+The server completes the filesystem check and read before sending HTTP 200 headers. Other static filesystem failures return HTTP 500 with the fixed body `{"error":"Dashboard asset unavailable"}`. Existing content types and shared security headers are retained. Static requests do not invoke payment or RPC operations. [Native HTTP verification and limits](../STATUS.md#dashboard-static-file-responses).
+
 ## SQLite HTTP errors
 
 Catch-path errors with top-level `code: "ERR_SQLITE_ERROR"` return HTTP 500 with this fixed body, after existing malformed-input/conflict classification:

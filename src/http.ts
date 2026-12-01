@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { resolve, extname } from 'node:path';
 import { z, ZodError } from 'zod';
 import { Conflict, JournalIntegrityError, PaginationError } from './store.ts';
@@ -147,10 +147,21 @@ export function makeServer(options: HttpOptions) {
       if (!path.startsWith(resolve('dist') + '/') && !path.startsWith(resolve('dist') + '\\')) {
         json(res, 404, { error: 'Not found' }); return;
       }
-      if (!existsSync(path)) { json(res, 404, { error: 'Build the dashboard with npm run build' }); return; }
+      let content: Buffer;
+      try {
+        if (!statSync(path).isFile()) { json(res, 404, { error: 'Not found' }); return; }
+        // Finish filesystem work before committing headers so errors still get a complete JSON response.
+        content = readFileSync(path);
+      } catch (error) {
+        const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+        const missing = code === 'ENOENT' || code === 'ENOTDIR';
+        json(res, missing ? 404 : 500, { error: missing
+          ? 'Build the dashboard with npm run build' : 'Dashboard asset unavailable' });
+        return;
+      }
       const type: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
       res.writeHead(200, { 'Content-Type': type[extname(path)] ?? 'application/octet-stream' });
-      res.end(readFileSync(path));
+      res.end(content);
     } catch (e: any) {
       const status = e instanceof Conflict ? 409 : e instanceof ZodError || e instanceof SyntaxError || e instanceof PaginationError ? 400 :
         e.code === 'ERR_SQLITE_ERROR' ? 500 :

@@ -49,6 +49,7 @@ On the original Windows workspace, `Start-ClearLedger.ps1` can use the Node runt
 - A React dashboard browses payment and transfer-journal cursor pages, shows settled/review volume separately per asset, and exposes receipt snapshots, block data, and recent local audit events. Chain-scoped configured metadata enables exact decimal display; unknown assets or metadata failing frontend display checks keep raw base units. Startup validates address checksums; the frontend checks nonzero address syntax without EIP-55 validation. An older demo can format its known token only when the registry is absent; present empty/invalid registries disable that fallback. See [metadata behavior](docs/API.md#asset-display-metadata).
 - Dashboard pages, overview and totals use 15-second client deadlines. Stalled responses retain the last received data and expose a retryable error. [Page deadline evidence](STATUS.md#dashboard-page-response-deadline) · [Resource refresh evidence](STATUS.md#dashboard-resource-refresh-deadline).
 - After a successful initial overview, per-asset totals refresh independently of later overview RPC failures or stalls, using the last successful chain/router context and metadata. See [refresh verification](docs/VALIDATION.md#independent-dashboard-refresh).
+- Dashboard directory requests complete with fixed 404 responses; regular asset bytes and security headers are preserved. [Static response verification](STATUS.md#dashboard-static-file-responses).
 - The four-validator Besu QBFT acceptance checks cover EOA and contract-wallet settlements, progress with one validator stopped, pending transactions with two stopped, recovery of the original reservations, queued wallet revocation and final node agreement.
 
 ## Repository
@@ -92,13 +93,13 @@ Detailed regression results and earlier failures retain their original source re
 
 ## More than 100,000 source lines
 
-The [machine-readable count](docs/source-count.json) records **647,621 nonblank source lines**, including comments and tests.
+The [machine-readable count](docs/source-count.json) records **647,774 nonblank source lines**, including comments and tests.
 
 | Source area | Files | Nonblank lines |
 | --- | --- | --- |
-| ClearLedger application area | 142 | 24,709 |
+| ClearLedger application area | 143 | 24,862 |
 | Attributed Besu snapshot | 4,484 | 622,912 |
-| Combined | 4,626 | 647,621 |
+| Combined | 4,627 | 647,774 |
 
 Package installs, lockfiles, JSON, documentation, generated output and databases are excluded. Application-area counting includes the clearly attributed OpenZeppelin-derived signature-check adaptation. Application code is MIT-licensed. Besu and dependencies retain their own licenses, and the consensus implementation belongs to Besu. [Provenance and licenses](docs/PROVENANCE.md).
 
