@@ -90,13 +90,13 @@ Detailed regression results and earlier failures retain their original source re
 
 ## More than 100,000 source lines
 
-The [machine-readable count](docs/source-count.json) records **646,792 nonblank source lines**, including comments and tests.
+The [machine-readable count](docs/source-count.json) records **647,138 nonblank source lines**, including comments and tests.
 
 | Source area | Files | Nonblank lines |
 | --- | --- | --- |
-| ClearLedger application area | 139 | 23,880 |
+| ClearLedger application area | 140 | 24,226 |
 | Attributed Besu snapshot | 4,484 | 622,912 |
-| Combined | 4,623 | 646,792 |
+| Combined | 4,624 | 647,138 |
 
 Package installs, lockfiles, JSON, documentation, generated output and databases are excluded. Application-area counting includes the clearly attributed OpenZeppelin-derived signature-check adaptation. Application code is MIT-licensed. Besu and dependencies retain their own licenses, and the consensus implementation belongs to Besu. [Provenance and licenses](docs/PROVENANCE.md).
 

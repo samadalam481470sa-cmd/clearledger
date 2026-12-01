@@ -19,6 +19,8 @@ Other statuses include 400 for malformed payloads, 401 authentication, 403 Host/
 
 JSON bodies are limited to 32 KiB. Authenticated API calls are limited to 240 per minute per loopback address. Overview returns bounded previews of up to 100 payments and 100 journal rows. The dashboard uses separate 25-row payment/journal pages and per-asset totals; overview still supplies network details, recent audit events, and explicitly bounded activity counts.
 
+The API quota uses a process-local fixed 60-second window per loopback socket address. Authentication is checked before counting; health probes are outside the API quota. Exhaustion returns HTTP 429 with fixed body `{"error":"Rate limit exceeded"}`. The background worker’s upstream JSON-RPC calls do not consume this API quota. Restart starts a fresh HTTP bucket while the financial ledger stays durable. This is local process state, without a shared quota across instances. [Quota exhaustion and recovery verification](../STATUS.md#http-quota-exhaustion-during-receipt-recovery).
+
 ## JSON request errors
 
 Within the 32 KiB body limit, malformed JSON sent to `POST /api/payments` or `POST /api/demo/payment` returns HTTP 400 with this fixed body:
