@@ -73,6 +73,8 @@ npm run build
 npm run source:count -- --check
 ```
 
+Regular GitHub CI runs two independent native Node test shards with file concurrency one in each job. The existing `verify` status waits for both shards and fails unless their combined result is success; matrix fail-fast is disabled so a failure in either shard does not cancel the other. Each shard job retains the pinned toolchain, fresh install, vendored-source verification, typecheck, build and source-count checks. The local `npm test` command still runs the full suite serially. This partitions test files rather than imposing a per-test time limit or guaranteeing balanced runtimes.
+
 The results below belong to the stated source revisions. Documentation-only commits can follow those revisions.
 
 | Verification | Reviewed source | Completed evidence |

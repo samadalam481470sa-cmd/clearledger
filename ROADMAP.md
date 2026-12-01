@@ -18,6 +18,8 @@ Fresh payment and journal cursors reject unsupported insertion maxima with fixed
 
 The count is 647,621 nonblank source lines, comprising 24,709 application-area lines and 622,912 attributed Besu lines, including comments and tests. The application area includes the attributed signature-check adaptation. Historical measurements and earlier failures remain tied to their recorded revisions in [STATUS.md](STATUS.md) and [VALIDATION.md](docs/VALIDATION.md).
 
+Regular CI now assigns the unchanged top-level test files to two native Node shards on separate runners, retaining serial file execution and the existing provenance, toolchain, typecheck, build and count checks in each shard. The existing `verify` status gates the combined result, with matrix fail-fast disabled. Local seven-file partition/failure controls passed; source-bound Linux matrix results remain pending. This changes test scheduling without adding payment or fault scenarios. [Procedure, evidence and limits](STATUS.md#native-test-shards-in-regular-ci).
+
 ## Next increments
 
 1. Extend the verified 101-payment history and two-window receipt-outage case toward larger datasets, longer outages, sustained load and soak validation with explicit observation boundaries.
