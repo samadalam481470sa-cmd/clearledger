@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
@@ -38,6 +38,20 @@ interface LedgerSnapshot {
   sequence: Record<string, unknown>[];
   context: Record<string, unknown>[];
   schema: Record<string, unknown>[];
+}
+interface FinalizationWitness {
+  pid: number;
+  boundary: string;
+  transactionOpen: boolean;
+  payment: Pick<RecordRow, 'id' | 'status' | 'tx_hash' | 'block_number' | 'block_hash' | 'error'>;
+  journal: Record<string, unknown>;
+  counts: { journals: number; audit: number; targetSettledAudits: number;
+    targetAcceptedAudits: number; targetPreparedAudits: number };
+}
+
+function sameEvidence(actual: unknown, expected: unknown, label: string) {
+  // Never attach persisted signatures or signed bytes to an assertion error.
+  assert.ok(JSON.stringify(actual) === JSON.stringify(expected), label);
 }
 
 function ledgerSnapshot(db: DatabaseSync, paymentId: string): LedgerSnapshot {
@@ -487,16 +501,79 @@ export async function verifyNetwork() {
     await poll('held receipt clients closed with the inclusion-stage CLI', async () =>
       inclusionGate.stats().live === 0 ? true : undefined, 5000);
     assert.equal(inclusionGate.stats().delivered, 0);
-    inclusionGate.release();
-    assert.deepEqual(ledgerSnapshot(observer, laterAccepted.row.id), includedCheckpoint,
-      'Releasing receipts without a live writer must not change durable evidence');
 
-    phase = 'third autonomous CLI restart after canonical inclusion';
+    phase = 'fourth RPC CLI startup with finalization commit gate';
+    const finalizationCheckpointPath = join(ledgerDirectory, 'finalize-gate-checkpoint.json');
+    writeFileSync(join(ledgerDirectory, 'finalize-gate-target.json'),
+      JSON.stringify({ paymentId: laterAccepted.row.id }), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    const finalizing = await bounded(phase, () => startCli({ ...cliOptions, apiKey: writer.apiKey,
+      preload: new URL('../tests/fixtures/finalize-commit-gate.js', import.meta.url).href,
+      readiness: 'listener' }), 25000);
+    const finalizationPid = finalizing.child.pid;
+    assert.ok(finalizationPid && finalizationPid !== process.pid &&
+      new Set([writerPid, restartedPid, recoveryPid, finalizationPid]).size === 4,
+      'Finalization fault must use a fourth distinct non-parent RPC CLI process');
+    // The bound listener is observed without issuing RPC-backed health requests:
+    // ethers may batch them with the intentionally withheld successful receipt.
+    requireLiveCli(finalizing); requireCliOwnership();
+    sameEvidence(ledgerSnapshot(observer, laterAccepted.row.id), checkpoint,
+      'The fourth CLI must retain the exact committed broadcast checkpoint before receipts are released');
+    assert.equal(existsSync(finalizationCheckpointPath), false, 'Finalization must wait for receipt evidence');
+    assert.equal(inclusionGate.stats().released, false); assert.equal(inclusionGate.stats().delivered, 0);
+    inclusionGate.release();
+
+    phase = 'observe fourth RPC CLI immediately before finalization COMMIT';
+    const finalizationWitness = await poll(phase, async () => {
+      requireLiveCli(finalizing);
+      if (!existsSync(finalizationCheckpointPath)) return;
+      const marker = lstatSync(finalizationCheckpointPath);
+      assert.ok(marker.isFile() && !marker.isSymbolicLink() && marker.size <= 8192,
+        'Finalization checkpoint must be a bounded regular file in the owned ledger directory');
+      try { return JSON.parse(readFileSync(finalizationCheckpointPath, 'utf8')) as FinalizationWitness; }
+      catch { throw new AcceptanceFailure('Finalization checkpoint could not be read'); }
+    }, 30000);
+    assert.equal(finalizationWitness.pid, finalizationPid);
+    assert.equal(finalizationWitness.boundary, 'before-finalization-commit');
+    assert.equal(finalizationWitness.transactionOpen, true);
+    sameEvidence(finalizationWitness.payment, { id: laterAccepted.row.id, status: 'settled', tx_hash: pendingHash,
+      block_number: included.block, block_hash: included.blockHash, error: null },
+    'The child must witness its uncommitted original settled payment');
+    const expectedLaterJournal = { payment_id: laterAccepted.row.id, token: laterPayment.token,
+      debit_account: laterPayment.payer, credit_account: laterPayment.payee,
+      amount: laterAmount.toString(), tx_hash: pendingHash, block_number: included.block, block_hash: included.blockHash };
+    sameEvidence(finalizationWitness.journal, expectedLaterJournal,
+      'The child must witness its complete uncommitted original settlement journal');
+    sameEvidence(finalizationWitness.counts, { journals: 2, audit: 6, targetSettledAudits: 1,
+      targetAcceptedAudits: 1, targetPreparedAudits: 1 },
+    'The child must witness exactly one uncommitted target settlement audit');
+    requireLiveCli(finalizing); requireCliOwnership();
+    // A fresh independent reader must see only committed data, including the
+    // original audit sequence. The suspended child cannot serve HTTP requests.
+    closeObserver(); observer = new DatabaseSync(ledgerPath, { readOnly: true });
+    sameEvidence(ledgerSnapshot(observer, laterAccepted.row.id), checkpoint,
+      'The parent reader must not see the open finalization transaction');
+    assert.equal(checkpoint.journals.length, 1); assert.equal(checkpoint.audit.length, 5);
+    sameEvidence(checkpoint.sequence, [{ name: 'audit', seq: 5 }], 'The committed audit sequence must remain five');
+    assert.equal(await token.balanceOf(payee.address), amount + laterAmount);
+    assert.equal(await router.nonces(payer.address), 2n);
+    assert.equal(await provider.getTransactionCount(relayer.address, 'latest'), relayerNonceBeforeCrash + 1);
+
+    phase = 'fourth forced RPC CLI termination before finalization COMMIT';
+    await bounded('pre-COMMIT RPC CLI SIGKILL and confirmed close', () => finalizing.kill(), 6000);
+    const finalizationExit = await finalizing.exited;
+    assert.equal(finalizationExit.signal, 'SIGKILL', 'The fourth fault must interrupt the open finalization transaction');
+    assert.ok(closedCliHandles.has(finalizing), 'The finalization child close must precede database reopening');
+    requireReleasedOwnership();
+    closeObserver(); observer = new DatabaseSync(ledgerPath, { readOnly: true });
+    sameEvidence(ledgerSnapshot(observer, laterAccepted.row.id), checkpoint,
+      'Confirmed pre-COMMIT termination must roll back the payment, journal, audit and sequence before restart');
+
+    phase = 'fifth normal RPC CLI startup after finalization rollback';
     const finalRecovery = await bounded(phase, () => startCli({ ...cliOptions, apiKey: writer.apiKey }), 25000);
     const finalRecoveryPid = finalRecovery.child.pid;
     assert.ok(finalRecoveryPid && finalRecoveryPid !== process.pid &&
-      new Set([writerPid, restartedPid, recoveryPid, finalRecoveryPid]).size === 4,
-      'Inclusion recovery must use four distinct non-parent RPC CLI processes');
+      new Set([writerPid, restartedPid, recoveryPid, finalizationPid, finalRecoveryPid]).size === 5,
+      'Finalization recovery must use five distinct non-parent RPC CLI processes');
     await bounded('final recovery RPC CLI configuration and readiness',
       () => verifyCliConfiguration(finalRecovery, routerAddress), 10000);
     requireCliOwnership();
@@ -506,7 +583,7 @@ export async function verifyNetwork() {
     assert.deepEqual(finalStartup.context, checkpoint.context);
     assert.equal(finalStartup.row.tx_hash, pendingHash); assert.equal(finalStartup.row.raw_tx, pendingRaw);
 
-    phase = 'settle original included transaction after the third forced CLI crash';
+    phase = 'settle original included transaction after the fourth forced CLI crash';
     const laterSettled = await poll(phase, async () => {
       requireLiveCli(finalRecovery);
       const row = ledgerSnapshot(observer!, laterAccepted.row.id).row;
@@ -527,6 +604,13 @@ export async function verifyNetwork() {
     assert.equal(relayerNonceAfterCrash, relayerNonceBeforeCrash + 1, 'Crash recovery must consume exactly one native nonce');
     const recoveredCheckpoint = ledgerSnapshot(observer, laterAccepted.row.id);
     assert.equal(recoveredCheckpoint.journals.length, 2, 'Recovered payment must add exactly one journal');
+    assert.equal(recoveredCheckpoint.audit.length, 6, 'Recovery must commit exactly six audit records');
+    sameEvidence(recoveredCheckpoint.sequence, [{ name: 'audit', seq: 6 }],
+      'Interrupted finalization must not consume an audit sequence');
+    sameEvidence(recoveredCheckpoint.audit.map(event => event.sequence), [1, 2, 3, 4, 5, 6],
+      'Recovered audit sequence must remain contiguous');
+    sameEvidence(recoveredCheckpoint.journals.find(journal => journal.payment_id === laterAccepted.row.id), expectedLaterJournal,
+      'Recovery must commit the original canonical journal once');
     assert.equal(recoveredCheckpoint.audit.filter(event => event.payment_id === laterAccepted.row.id && event.action === 'settled').length, 1);
     assert.deepEqual(recoveredCheckpoint.context, checkpoint.context);
     assert.deepEqual(recoveredCheckpoint.schema, checkpoint.schema);
@@ -546,14 +630,16 @@ export async function verifyNetwork() {
     assert.deepEqual(ledgerSnapshot(observer, laterAccepted.row.id), recoveredCheckpoint);
     closeObserver();
     requireReleasedOwnership();
-    // Resume manual wallet acceptance only after all four actual CLI writers have closed.
+    // Resume manual wallet acceptance only after all five actual CLI writers have closed.
+    assert.equal(cliHandles.length, 5, 'Acceptance must use exactly five registered RPC CLI lifetimes');
     assert.ok(cliHandles.every(handle => closedCliHandles.has(handle)), 'Parent must not reopen beside a live CLI');
     store = new Store(ledgerPath); storeOpen = true;
     service = new PaymentService(store, provider, relayer, router, CHAIN_ID, routerAddress, 2);
     assert.deepEqual(ledgerSnapshot(store.db, laterAccepted.row.id), recoveredCheckpoint,
       'Parent reopen must retain the autonomous CLI recovery checkpoint');
     console.log(JSON.stringify({ check: 'rpc-cli-inclusion-crash', writerPid, firstRestartPid: restartedPid,
-      inclusionPid: recoveryPid, recoveryPid: finalRecoveryPid, forcedCrashCount: 3, inclusionExitSignal: inclusionExit.signal,
+      inclusionPid: recoveryPid, finalizationPid, recoveryPid: finalRecoveryPid, faultNumber: 3,
+      forcedCrashCount: 4, inclusionExitSignal: inclusionExit.signal,
       receiptBlock: included.block, receiptBlockHash: included.blockHash, commonHead: included.commonHead,
       confirmationDepth: included.confirmationDepth, directPeerReceipts: pair.length,
       gateMatchedAtCrash: gateAtCrash.matched, gateLiveAtCrash: gateAtCrash.live,
@@ -564,10 +650,24 @@ export async function verifyNetwork() {
       originalReservation: true, transactionHash: pendingHash, checkpointRetainedAfterClose: true,
       journalEntriesAfterRecovery: 2, settledAudits: 1, reconciliationChecked: recoveredReconciliation.checked,
       reconciliationExceptions: recoveredReconciliation.exceptions.length }));
+    console.log(JSON.stringify({ check: 'rpc-cli-finalization-crash', writerPid, firstRestartPid: restartedPid,
+      inclusionPid: recoveryPid, finalizationPid, recoveryPid: finalRecoveryPid, faultNumber: 4, forcedCrashCount: 4,
+      finalizationExitSignal: finalizationExit.signal, boundary: finalizationWitness.boundary,
+      transactionOpenAtCrash: finalizationWitness.transactionOpen,
+      childJournalEntriesAtCrash: finalizationWitness.counts.journals, childAuditEntriesAtCrash: finalizationWitness.counts.audit,
+      childTargetSettledAuditsAtCrash: finalizationWitness.counts.targetSettledAudits,
+      readerJournalEntriesAtCrash: checkpoint.journals.length, readerAuditEntriesAtCrash: checkpoint.audit.length,
+      startupReadiness: 'bound-listener', checkpointRetainedBeforeReceiptRelease: true, rollbackVerifiedBeforeRestart: true,
+      ownershipVerified: true, ownershipReleasedAfterClose: true, originalReservation: true, transactionHash: pendingHash,
+      onchainPayeeBaseUnits: (amount + laterAmount).toString(), onchainPayerNonce: 2,
+      nativeNonceBefore: relayerNonceBeforeCrash, nativeNonceAfter: relayerNonceAfterCrash,
+      journalEntriesAfterRecovery: 2, auditEntriesAfterRecovery: 6, settledAudits: 1,
+      reconciliationChecked: recoveredReconciliation.checked, reconciliationExceptions: recoveredReconciliation.exceptions.length }));
     console.log(JSON.stringify({ check: 'rpc-cli-crash-recovery', fileBacked: true,
-      writerPid, firstRestartPid: restartedPid, inclusionPid: recoveryPid, recoveryPid: finalRecoveryPid, forcedCrashCount: 3,
+      writerPid, firstRestartPid: restartedPid, inclusionPid: recoveryPid, finalizationPid,
+      recoveryPid: finalRecoveryPid, forcedCrashCount: 4,
       writerExitSignal: writerExit.signal, firstRestartExitSignal: restartedExit.signal,
-      inclusionExitSignal: inclusionExit.signal,
+      inclusionExitSignal: inclusionExit.signal, finalizationExitSignal: finalizationExit.signal,
       recoveryStopSignal: recoveryExit.signal, checkpointRetained: true, deploymentContextRetained: true,
       ownershipVerified: true, ownershipReleasedAfterClose: true, chainId: CHAIN_ID, confirmations: 2,
       autonomousRecovery: true, originalReservation: true, transactionHash: pendingHash, nativeNonceBefore: relayerNonceBeforeCrash,
@@ -758,7 +858,8 @@ export async function verifyNetwork() {
       reconciliationExceptions: reconciliation.exceptions.length, ...walletAgreement }));
     console.log(JSON.stringify({ result: 'passed', elapsedMs: Date.now() - started,
       checks: ['four-validator-agreement', 'signed-settlement', 'one-validator-failure',
-        'two-validator-quorum-loss', 'rpc-cli-repeated-crash', 'quorum-restoration', 'rpc-cli-inclusion-crash', 'rpc-cli-crash-recovery',
+        'two-validator-quorum-loss', 'rpc-cli-repeated-crash', 'quorum-restoration', 'rpc-cli-inclusion-crash',
+        'rpc-cli-finalization-crash', 'rpc-cli-crash-recovery',
         'post-quorum-settlement', 'validator-recovery',
         'erc1271-quorum-loss', 'erc1271-settlement', 'erc1271-quorum-recovery', 'erc1271-revocation'] }));
   } catch (error) {

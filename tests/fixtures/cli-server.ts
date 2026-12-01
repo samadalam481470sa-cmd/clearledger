@@ -8,6 +8,7 @@ interface CliOptions {
   db: string; rpc: string; key: string; router: string; apiKey?: string; port?: number;
   chainId?: number; confirmations?: number;
   preload?: string;
+  readiness?: 'http' | 'listener';
   onSpawn?: (handle: CliHandle) => void;
 }
 export interface CliHandle {
@@ -22,6 +23,8 @@ export interface CliHandle {
 /** Launch the real RPC entry point; optional test-only preload, no fixture worker, IPC, or manual ticks. */
 export async function startCli(options: CliOptions): Promise<CliHandle> {
   if (!isAbsolute(options.db)) throw new Error('CLI test database path must be absolute');
+  if (options.readiness !== undefined && options.readiness !== 'http' && options.readiness !== 'listener')
+    throw new Error('CLI test readiness must be http or listener');
   const chainId = options.chainId === undefined ? 31337 : options.chainId;
   const confirmations = options.confirmations === undefined ? 1 : options.confirmations;
   if (!Number.isSafeInteger(chainId) || chainId < 1)
@@ -96,6 +99,9 @@ export async function startCli(options: CliOptions): Promise<CliHandle> {
     while (performance.now() < deadline) {
       if (closed || exitedProcess || spawnFailed) throw new Error('RPC CLI exited before becoming ready');
       if (url) {
+        // Listener readiness proves binding and process liveness only. It avoids
+        // RPC-backed health probes when a test intentionally withholds receipts.
+        if (options.readiness === 'listener') return handle;
         try {
           const response = await fetch(url + '/healthz', { signal: AbortSignal.timeout(1000) });
           const health = await response.json() as { status?: string; mode?: string };

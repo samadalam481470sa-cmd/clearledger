@@ -157,7 +157,8 @@ test('the actual RPC CLI rolls back an interrupted finalization and autonomously
     const historicalInput = await signed('1000000', '0'), targetInput = await signed('125000000', '1');
     const historicalId = paymentKey(historicalInput.payment), targetId = paymentKey(targetInput.payment);
     writeFileSync(join(directory, 'finalize-gate-target.json'), JSON.stringify({ paymentId: targetId }), { flag: 'wx', mode: 0o600 });
-    const first = await startCli({ ...config, preload: new URL('./fixtures/finalize-commit-gate.js', import.meta.url).href });
+    const first = await startCli({ ...config, readiness: 'listener',
+      preload: new URL('./fixtures/finalize-commit-gate.js', import.meta.url).href });
     const firstPid = first.child.pid;
     assert.ok(firstPid);
     reader = new Reader(db);

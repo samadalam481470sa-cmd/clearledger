@@ -95,13 +95,13 @@ Detailed regression results and earlier failures retain their original source re
 
 ## More than 100,000 source lines
 
-The [machine-readable count](docs/source-count.json) records **648,440 nonblank source lines**, including comments and tests.
+The [machine-readable count](docs/source-count.json) records **648,544 nonblank source lines**, including comments and tests.
 
 | Source area | Files | Nonblank lines |
 | --- | --- | --- |
-| ClearLedger application area | 146 | 25,528 |
+| ClearLedger application area | 146 | 25,632 |
 | Attributed Besu snapshot | 4,484 | 622,912 |
-| Combined | 4,630 | 648,440 |
+| Combined | 4,630 | 648,544 |
 
 Package installs, lockfiles, JSON, documentation, generated output and databases are excluded. Application-area counting includes the clearly attributed OpenZeppelin-derived signature-check adaptation. Application code is MIT-licensed. Besu and dependencies retain their own licenses, and the consensus implementation belongs to Besu. [Provenance and licenses](docs/PROVENANCE.md).
 
@@ -117,7 +117,7 @@ docker compose -f network/compose.yaml up -d
 npm run network:verify
 ```
 
-`network:verify` deploys test contracts, binds its empty file-backed ledger to the deployment and settles 125 dUSD before checking progress with validator 4 stopped. With validators 3 and 4 stopped, the parent queues a 37.5 dUSD EOA payment and closes its Store. Three actual autonomous RPC CLI lifetimes retain its original reservation across two unresolved SIGKILL faults and two independent 20-second no-quorum windows. After quorum returns, a selective proxy withholds all successful receipts for that hash while direct peers prove canonical inclusion at depth two and the local checkpoint remains broadcast with one journal. CLI3 is then killed before local confirmation; only after confirmed closure, lease release and gate release does a fourth distinct CLI recover the same raw/hash once and reconcile 2/0. Its final stop is cleanup, separate from the three faults. Parent providers stay alive and later wallet phases remain manually driven. [Inclusion-before-journal evidence and limits](STATUS.md#besu-crash-after-inclusion-before-journaling).
+`network:verify` deploys test contracts, binds its empty file-backed ledger and settles 125 dUSD. With validators 3 and 4 stopped, a 37.5 dUSD payment retains its original reservation across two unresolved CLI SIGKILL faults and two independent 20-second no-quorum windows. After quorum returns, direct peers prove canonical inclusion at depth two while a selective proxy withholds successful receipts and the local checkpoint remains broadcast. CLI3 is killed before receipt delivery. Instrumented CLI4 then binds its listener without a health probe; ownership and the exact checkpoint precede receipt release. It pauses before SQLite finalization COMMIT, showing two journals/six audits while an independent reader still sees one/five. Confirmed SIGKILL and exact rollback precede normal CLI5 recovery of the same raw/hash once, two journals/six audits and reconciliation 2/0. Its final stop is cleanup, separate from the four faults. Parent providers remain alive and later wallet phases are manually driven. [Finalization boundary, evidence and limits](STATUS.md#besu-finalization-commit-crash).
 
 A later 12.5 dUSD contract-wallet payment undergoes a second two-validator stop and recovery. The script then checks queued wallet revocation, three journals, recipient balance 175 dUSD and wallet balance 87.5 dUSD, followed by four-node state agreement. Both restoration polls share a 600-second script deadline. [Network procedure and measured limits](docs/NETWORK.md).
 
