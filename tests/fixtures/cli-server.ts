@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 interface CliOptions {
   db: string; rpc: string; key: string; router: string; apiKey?: string; port?: number;
   chainId?: number; confirmations?: number;
+  preload?: string;
   onSpawn?: (handle: CliHandle) => void;
 }
 export interface CliHandle {
@@ -18,7 +19,7 @@ export interface CliHandle {
   kill(): Promise<void>;
 }
 
-/** Launch the real RPC entry point; no fixture worker, IPC, or manual ticks. */
+/** Launch the real RPC entry point; optional test-only preload, no fixture worker, IPC, or manual ticks. */
 export async function startCli(options: CliOptions): Promise<CliHandle> {
   if (!isAbsolute(options.db)) throw new Error('CLI test database path must be absolute');
   const chainId = options.chainId === undefined ? 31337 : options.chainId;
@@ -31,7 +32,8 @@ export async function startCli(options: CliOptions): Promise<CliHandle> {
   if (apiKey.length < 32) throw new Error('CLI test API key must have at least 32 characters');
   const runtimeTemp = join(dirname(options.db), 'runtime-tmp');
   mkdirSync(runtimeTemp, { recursive: true });
-  const child = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], {
+  const preload = options.preload === undefined ? [] : ['--import', options.preload];
+  const child = spawn(process.execPath, ['--import', 'tsx', ...preload, 'src/server.ts'], {
     cwd: resolve(dirname(fileURLToPath(import.meta.url)), '../..'),
     env: { ...process.env, RPC_URL: options.rpc, CHAIN_ID: String(chainId), RELAYER_PRIVATE_KEY: options.key,
       ROUTER_ADDRESS: options.router, API_KEY: apiKey, DB_PATH: options.db, PORT: String(options.port ?? 0),
