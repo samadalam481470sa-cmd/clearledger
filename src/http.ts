@@ -26,12 +26,15 @@ function json(res: ServerResponse, status: number, data: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(data));
 }
+class RequestBodyTooLarge extends Error {
+  constructor() { super('Request body exceeds 32 KiB'); }
+}
 async function body(req: IncomingMessage) {
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 32768) throw new Error('Request body exceeds 32 KiB');
+    if (size > 32768) throw new RequestBodyTooLarge();
     chunks.push(chunk);
   }
   try {
@@ -163,6 +166,8 @@ export function makeServer(options: HttpOptions) {
       res.writeHead(200, { 'Content-Type': type[extname(path)] ?? 'application/octet-stream' });
       res.end(content);
     } catch (e: any) {
+      // An incomplete rejected upload cannot be reused as a keep-alive connection.
+      if (e instanceof RequestBodyTooLarge) res.setHeader('Connection', 'close');
       const status = e instanceof Conflict ? 409 : e instanceof ZodError || e instanceof SyntaxError || e instanceof PaginationError ? 400 :
         e.code === 'ERR_SQLITE_ERROR' ? 500 :
         e instanceof ReconciliationEvidenceUnavailable ||
