@@ -16,11 +16,13 @@ A conservative cumulative-gas check now retains unresolved reservations or flags
 
 Fresh payment and journal cursors reject unsupported insertion maxima with fixed HTTP 400 errors while previously issued cursors retain their captured range. This preserves the ledger and does not add arbitrary 64-bit or mixed-nonpositive insertion support. [Boundary verification](STATUS.md#exact-pagination-range-boundaries).
 
-The count is 647,972 nonblank source lines, comprising 25,060 application-area lines and 622,912 attributed Besu lines, including comments and tests. The application area includes the attributed signature-check adaptation. Historical measurements and earlier failures remain tied to their recorded revisions in [STATUS.md](STATUS.md) and [VALIDATION.md](docs/VALIDATION.md).
+The count is 647,981 nonblank source lines, comprising 25,069 application-area lines and 622,912 attributed Besu lines, including comments and tests. The application area includes the attributed signature-check adaptation. Historical measurements and earlier failures remain tied to their recorded revisions in [STATUS.md](STATUS.md) and [VALIDATION.md](docs/VALIDATION.md).
 
 Dashboard static serving now completes directory requests with fixed 404 responses and reads regular files before sending success headers. Native HTTP controls preserve asset bytes/security headers and verify zero payment/RPC calls; generic filesystem failures use a fixed 500 diagnostic. Completed regular and Besu CI passed at the source above. [Verification and limits](STATUS.md#dashboard-static-file-responses).
 
 Oversized unfinished uploads now explicitly close after their fixed 422 response, permitting graceful listener close without client EOF. Native controls verify framing, byte boundaries, guards and socket closure before client cleanup; the existing reader and configured deadlines remain. Completed regular and Besu CI passed at the source above. [Verification and limits](STATUS.md#oversized-upload-connection-closure).
+
+The extended recovery test now requires 201 historical settlements and eight frozen journal continuations, with 32-request bursts about every ten seconds and healing to 203 journals/reconciliation 203/0. The regular profile retains 101 historical settlements and its existing observation settings. Local default verification passed; source-bound regular and extended CI are pending. [Procedure, evidence and limits](STATUS.md#extended-outage-with-201-historical-payments).
 
 ## Next increments
 

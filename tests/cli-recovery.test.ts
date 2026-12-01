@@ -14,13 +14,15 @@ import { rpcProxy } from './fixtures/rpc-proxy.ts';
 
 const EXTENDED_OUTAGE = process.env.CLEARLEDGER_LONG_RECEIPT_OUTAGE === '1';
 const MIN_WINDOW_MS = EXTENDED_OUTAGE ? 300000 : 90000;
-const PHASE_BUDGET_MS = MIN_WINDOW_MS * 4 / 3, HISTORY_INTERVAL_MS = 5000;
+const PHASE_BUDGET_MS = MIN_WINDOW_MS * 4 / 3, HISTORY_INTERVAL_MS = EXTENDED_OUTAGE ? 10000 : 5000;
 const MIN_ACTIVE_ATTEMPTS = EXTENDED_OUTAGE ? 290 : 80;
 const MIN_HISTORY_BURSTS = MIN_WINDOW_MS / HISTORY_INTERVAL_MS;
-const HISTORY_READERS_PER_BURST = 4;
+const HISTORY_READERS_PER_BURST = EXTENDED_OUTAGE ? 8 : 4;
 const HISTORY_REQUESTS_PER_BURST = HISTORY_READERS_PER_BURST * 4; // Two exact lookups, a filtered payment page and frozen journal page.
-const HISTORICAL_PAYMENTS = 101, HISTORICAL_AMOUNT = 1000000n, HISTORY_SETUP_BUDGET_MS = 300000;
+const HISTORICAL_PAYMENTS = EXTENDED_OUTAGE ? 201 : 101, HISTORICAL_AMOUNT = 1000000n;
+const HISTORY_SETUP_BUDGET_MS = EXTENDED_OUTAGE ? 600000 : 300000;
 const API_RATE_WINDOW_MS = 60000, HISTORY_COOLDOWN_MS = API_RATE_WINDOW_MS + 100, HISTORY_COOLDOWN_BUDGET_MS = 65000;
+const NOMINAL_HISTORY_REQUESTS_PER_MINUTE = HISTORY_REQUESTS_PER_BURST * API_RATE_WINDOW_MS / HISTORY_INTERVAL_MS;
 const TEST_TIMEOUT_MS = PHASE_BUDGET_MS * 2 + HISTORY_SETUP_BUDGET_MS + 180000;
 
 interface Journal {
@@ -152,7 +154,9 @@ test(`the actual RPC CLI autonomously recovers after two ${MIN_WINDOW_MS / 1000}
         assert.deepEqual(row, { ...expected });
       }
     }
-    async function captureJournalPages(expectedIds: string[], expectedPageRows: number[]) {
+    async function captureJournalPages(expectedIds: string[]) {
+      const expectedPageRows = Array.from({ length: Math.ceil(expectedIds.length / 25) },
+        (_, index) => Math.min(25, expectedIds.length - index * 25));
       const pages: { path: string; page: JournalPage }[] = [];
       let path = 'journals?limit=25';
       for (let index = 0; index < expectedPageRows.length; index++) {
@@ -170,7 +174,7 @@ test(`the actual RPC CLI autonomously recovers after two ${MIN_WINDOW_MS / 1000}
       assert.deepEqual(ids, expectedIds.toReversed(), 'Journal traversal changed acceptance order');
       return pages;
     }
-    const historicalPages = await trackHistory(captureJournalPages(historicalIds, [25, 25, 25, 25, 1]));
+    const historicalPages = await trackHistory(captureJournalPages(historicalIds));
     const frozenJournalPages = historicalPages.slice(1);
     assert.equal(frozenJournalPages.length, HISTORY_READERS_PER_BURST);
     assert.equal(new Set(frozenJournalPages.map(({ path }) => path)).size, HISTORY_READERS_PER_BURST);
@@ -225,14 +229,14 @@ test(`the actual RPC CLI autonomously recovers after two ${MIN_WINDOW_MS / 1000}
         journalPreviewRows: overview.journals.length, oldestBeyondPreview: true });
     }
     await trackHistory(overviewControl('historical-prefault', historicalIds));
-    assert.ok(historyProjection() === retainedHistory, 'Capturing the five journal pages changed historical evidence');
+    assert.ok(historyProjection() === retainedHistory, 'Capturing the journal pages changed historical evidence');
     t.diagnostic(JSON.stringify({ phase: 'historical-setup', historicalPayments: HISTORICAL_PAYMENTS,
       historySetupMs: Math.floor(historySetupMs), historySetupBudgetMs: HISTORY_SETUP_BUDGET_MS,
       historicalNativeSends: historicalSendCount, historicalJournalPages: historicalPages.map(({ page }) => page.items.length),
       frozenJournalPages: frozenJournalPages.map(({ page }) => page.items.length), overviewControl: overviewControls[0] }));
     // A complete fixed API bucket expires 60.1 seconds after the last setup
     // request finishes. Even faster setup cannot combine its requests with the
-    // initial two outage POSTs and the unchanged sixteen-request reader burst.
+    // initial two outage POSTs and the configured history reader burst.
     const cooldownStartedAt = performance.now();
     await until(() => performance.now() - cooldownStartedAt >= HISTORY_COOLDOWN_MS,
       'Historical API rate cooldown exceeded its budget', HISTORY_COOLDOWN_BUDGET_MS);
@@ -315,9 +319,10 @@ test(`the actual RPC CLI autonomously recovers after two ${MIN_WINDOW_MS / 1000}
           'payments?limit=25&status=broadcast',
           frozen.path
         ]);
-        // Sixteen GETs per five-second interval stay below the 240/minute API
-        // limit after the setup cooldown, including the observation-boundary burst.
-        // Each reader gets a different continuation; all four pages are checked.
+        // Both profiles schedule 192 GETs/minute below the 240/minute API limit.
+        // Extended observations use only periodic bursts so healing and frozen-page
+        // checks retain headroom; default observations keep their boundary burst.
+        // Each reader gets a different continuation; every frozen page is checked.
         const requests = paths.flat().map(async path => {
           const response = await api(cli, path);
           historyResponseStatuses.add(response.status);
@@ -353,7 +358,7 @@ test(`the actual RPC CLI autonomously recovers after two ${MIN_WINDOW_MS / 1000}
           await within(uncertain(), remaining);
           observations++;
           const beforeHistory = performance.now();
-          if (beforeHistory >= nextHistoryAt || (beforeHistory - started >= MIN_WINDOW_MS && historyBoundaryElapsedMs === undefined)) {
+          if (beforeHistory >= nextHistoryAt || (!EXTENDED_OUTAGE && beforeHistory - started >= MIN_WINDOW_MS && historyBoundaryElapsedMs === undefined)) {
             const before = projection(), beforeResponses = historyResponses;
             const pending = trackHistory(history());
             await within(pending, Math.max(1, deadline - performance.now()));
@@ -390,6 +395,8 @@ test(`the actual RPC CLI autonomously recovers after two ${MIN_WINDOW_MS / 1000}
           failedReceiptAttempts: receiptCount() - baseline, boundaryElapsedMs: boundaryElapsedMs === undefined ? null : Math.floor(boundaryElapsedMs),
           failedReceiptsAfterBoundary: boundaryCount === undefined ? 0 : receiptCount() - boundaryCount,
           readersPerBurst: HISTORY_READERS_PER_BURST, requestsPerBurst: HISTORY_REQUESTS_PER_BURST,
+          historyIntervalMs: HISTORY_INTERVAL_MS, minimumHistoryBursts: MIN_HISTORY_BURSTS,
+          nominalRequestsPerMinute: NOMINAL_HISTORY_REQUESTS_PER_MINUTE,
           historicalJournalRows: HISTORICAL_PAYMENTS, frozenJournalPages: frozenJournalPages.map(({ page }) => page.items.length),
           historyBursts, historyResponses, historyResponseStatuses: [...historyResponseStatuses],
           firstHistoryElapsedMs: firstHistoryElapsedMs === undefined ? null : Math.floor(firstHistoryElapsedMs),
@@ -449,7 +456,7 @@ test(`the actual RPC CLI autonomously recovers after two ${MIN_WINDOW_MS / 1000}
     assert.ok(historyProjection() === retainedHistory, 'Healing receipt lookup changed historical private evidence');
     const expectedIds = [...historicalIds, firstId, secondId];
     await trackHistory(compareFrozenJournalPages('New settlements leaked into frozen journal continuations'));
-    const freshPages = await trackHistory(captureJournalPages(expectedIds, [25, 25, 25, 25, 3]));
+    const freshPages = await trackHistory(captureJournalPages(expectedIds));
     await trackHistory(overviewControl('after-healing', expectedIds, expectedIds));
     for (const input of [firstInput, secondInput]) {
       const replay = await api(cli, 'payments', input);
@@ -475,6 +482,8 @@ test(`the actual RPC CLI autonomously recovers after two ${MIN_WINDOW_MS / 1000}
       receiptAttemptsBeforeRestart: firstWindow.failedReceiptAttempts, receiptAttemptsAfterRestart: secondWindow.failedReceiptAttempts,
       observationsBeforeRestart: firstWindow.observations, observationsAfterRestart: secondWindow.observations,
       readersPerBurst: HISTORY_READERS_PER_BURST, requestsPerBurst: HISTORY_REQUESTS_PER_BURST,
+      historyIntervalMs: HISTORY_INTERVAL_MS, minimumHistoryBursts: MIN_HISTORY_BURSTS,
+      nominalRequestsPerMinute: NOMINAL_HISTORY_REQUESTS_PER_MINUTE,
       historicalPayments: HISTORICAL_PAYMENTS, historySetupMs: Math.floor(historySetupMs), historySetupBudgetMs: HISTORY_SETUP_BUDGET_MS,
       historyCooldownMs: Math.floor(historyCooldownMs), cooldownExcludedFromSetupAndOutageWindows: true,
       historicalJournalPages: historicalPages.map(({ page }) => page.items.length),
