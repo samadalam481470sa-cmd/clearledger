@@ -17,6 +17,7 @@ on:
       - src/**
       - shared/**
       - tests/fixtures/cli-server.ts
+      - tests/fixtures/mined-receipt-gate.ts
       - tests/fixtures/compile-wallet.ts
       - tests/fixtures/ContractWallet.sol
 permissions:

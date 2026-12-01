@@ -17,6 +17,7 @@ import { compile } from './compile.ts';
 import { observeHalted, QuorumObservationError } from './quorum-observation.ts';
 import { compileTestWallet } from '../tests/fixtures/compile-wallet.ts';
 import { startCli, type CliHandle } from '../tests/fixtures/cli-server.ts';
+import { createMinedReceiptGateProxy } from '../tests/fixtures/mined-receipt-gate.ts';
 
 const CHAIN_ID = 20261024;
 const COMPOSE_FILE = resolve('network/compose.yaml');
@@ -90,6 +91,7 @@ export async function verifyNetwork() {
   const cliHandles: CliHandle[] = [];
   const closedCliHandles = new Set<CliHandle>();
   let observer: DatabaseSync | undefined;
+  let receiptProxy: Awaited<ReturnType<typeof createMinedReceiptGateProxy>> | undefined;
 
   function closeStore() {
     if (storeOpen) { store.close(); storeOpen = false; }
@@ -300,7 +302,8 @@ export async function verifyNetwork() {
     closeStore();
 
     phase = 'autonomous RPC CLI reservation and broadcast without quorum';
-    const cliOptions = { db: ledgerPath, rpc: 'http://127.0.0.1:' + PORTS[0], key: relayer.privateKey,
+    receiptProxy = await createMinedReceiptGateProxy('http://127.0.0.1:' + PORTS[0]);
+    const cliOptions = { db: ledgerPath, rpc: receiptProxy.url, key: relayer.privateKey,
       router: routerAddress, chainId: CHAIN_ID, confirmations: 2, onSpawn: registerCli };
     const writer = await bounded(phase, () => startCli(cliOptions), 25000);
     const writerPid = writer.child.pid;
@@ -419,6 +422,9 @@ export async function verifyNetwork() {
       checkpointRetained: true, deploymentContextRetained: true, ownershipVerified: true,
       chainId: CHAIN_ID, confirmations: 2, originalReservation: true, transactionHash: pendingHash, journalEntries: 1 }));
 
+    // Arm before restoring quorum: no successful original receipt may reach
+    // the third CLI, including retries after its own HTTP exchange timeouts.
+    const inclusionGate = receiptProxy.hold(pendingHash);
     phase = 'restore three-validator quorum';
     await bounded(phase, () => compose('start', 'validator3'), 30000);
     possiblyStopped.delete('validator3');
@@ -428,9 +434,81 @@ export async function verifyNetwork() {
     }, 300000);
     console.log(JSON.stringify({ check: 'quorum-restoration', ...restored }));
 
-    phase = 'settle original pending transaction after quorum restoration';
-    const laterSettled = await poll(phase, async () => {
+    phase = 'prove canonical inclusion while the receipt gate retains the original broadcast';
+    const inclusionProofDeadline = Math.min(Date.now() + 30000, deadline);
+    await bounded('first successful original receipt held from the CLI', () => inclusionGate.entered,
+      inclusionProofDeadline - Date.now());
+    const included = await poll(phase, async () => {
       requireLiveCli(recovery);
+      const [sample, receipts] = await Promise.all([
+        agreement(providers.slice(0, 3), generated.validators),
+        Promise.all(pair.map(node => node.getTransactionReceipt(pendingHash)))
+      ]);
+      const receipt = receipts[0];
+      if (!sample || !receipt || receipt.status !== 1 || sample.height < receipt.blockNumber + 1 ||
+        receipts.some(item => !item || item.status !== 1 || item.hash !== pendingHash ||
+          item.blockNumber !== receipt.blockNumber || item.blockHash !== receipt.blockHash)) return;
+      const blocks = await Promise.all(pair.map(node => node.getBlock(receipt.blockNumber)));
+      if (blocks.some(block => !block || block.number !== receipt.blockNumber || block.hash !== receipt.blockHash ||
+        block.transactions[receipt.index] !== pendingHash || block.transactions.filter(hash => hash === pendingHash).length !== 1)) return;
+      const [balance, payerNonce, nativeNonce] = await Promise.all([
+        token.balanceOf(payee.address), router.nonces(payer.address),
+        provider.getTransactionCount(relayer.address, 'latest')
+      ]);
+      assert.equal(balance, amount + laterAmount, 'The included transfer must already affect the recipient');
+      assert.equal(payerNonce, 2n, 'The included transfer must consume its payer authorization');
+      assert.equal(nativeNonce, relayerNonceBeforeCrash + 1, 'Inclusion must consume exactly the original native nonce');
+      assert.deepEqual(ledgerSnapshot(observer!, laterAccepted.row.id), checkpoint,
+        'Withheld receipt evidence must leave the complete original broadcast checkpoint unchanged');
+      const held = inclusionGate.stats();
+      assert.equal(held.released, false); assert.equal(held.delivered, 0);
+      if (held.matched < 1 || held.live < 1) return;
+      return { block: receipt.blockNumber, blockHash: receipt.blockHash, commonHead: sample.height,
+        confirmationDepth: sample.height - receipt.blockNumber + 1, nativeNonce };
+    }, inclusionProofDeadline - Date.now());
+
+    phase = 'third forced CLI termination after inclusion and before journaling';
+    requireLiveCli(recovery); requireCliOwnership();
+    const includedCheckpoint = ledgerSnapshot(observer, laterAccepted.row.id);
+    assert.deepEqual(includedCheckpoint, checkpoint);
+    const localSettledAuditsAtCrash = includedCheckpoint.audit.filter(event =>
+      event.payment_id === laterAccepted.row.id && event.action === 'settled').length;
+    assert.equal(includedCheckpoint.row.status, 'broadcast'); assert.equal(includedCheckpoint.journals.length, 1);
+    assert.equal(localSettledAuditsAtCrash, 0);
+    const gateAtCrash = inclusionGate.stats();
+    assert.ok(gateAtCrash.matched >= 1 && gateAtCrash.live >= 1, 'A successful original receipt must still be live behind the gate');
+    assert.equal(gateAtCrash.released, false); assert.equal(gateAtCrash.delivered, 0);
+    await bounded('included-before-journal RPC CLI SIGKILL and confirmed close', () => recovery.kill(), 6000);
+    const inclusionExit = await recovery.exited;
+    assert.equal(inclusionExit.signal, 'SIGKILL', 'The third fault must skip the inclusion-stage CLI shutdown path');
+    requireReleasedOwnership();
+    assert.deepEqual(ledgerSnapshot(observer, laterAccepted.row.id), includedCheckpoint,
+      'Confirmed inclusion-stage close must retain the original unjournaled checkpoint');
+    await poll('held receipt clients closed with the inclusion-stage CLI', async () =>
+      inclusionGate.stats().live === 0 ? true : undefined, 5000);
+    assert.equal(inclusionGate.stats().delivered, 0);
+    inclusionGate.release();
+    assert.deepEqual(ledgerSnapshot(observer, laterAccepted.row.id), includedCheckpoint,
+      'Releasing receipts without a live writer must not change durable evidence');
+
+    phase = 'third autonomous CLI restart after canonical inclusion';
+    const finalRecovery = await bounded(phase, () => startCli({ ...cliOptions, apiKey: writer.apiKey }), 25000);
+    const finalRecoveryPid = finalRecovery.child.pid;
+    assert.ok(finalRecoveryPid && finalRecoveryPid !== process.pid &&
+      new Set([writerPid, restartedPid, recoveryPid, finalRecoveryPid]).size === 4,
+      'Inclusion recovery must use four distinct non-parent RPC CLI processes');
+    await bounded('final recovery RPC CLI configuration and readiness',
+      () => verifyCliConfiguration(finalRecovery, routerAddress), 10000);
+    requireCliOwnership();
+    // With the gate released, this CLI can legitimately settle before ready is
+    // observed. Require the original evidence/context without assuming broadcast.
+    const finalStartup = ledgerSnapshot(observer, laterAccepted.row.id);
+    assert.deepEqual(finalStartup.context, checkpoint.context);
+    assert.equal(finalStartup.row.tx_hash, pendingHash); assert.equal(finalStartup.row.raw_tx, pendingRaw);
+
+    phase = 'settle original included transaction after the third forced CLI crash';
+    const laterSettled = await poll(phase, async () => {
+      requireLiveCli(finalRecovery);
       const row = ledgerSnapshot(observer!, laterAccepted.row.id).row;
       if (row.status === 'failed' || row.status === 'review')
         throw new AcceptanceFailure('Recovered payment entered ' + row.status + ' state');
@@ -441,7 +519,7 @@ export async function verifyNetwork() {
     assert.equal(await token.balanceOf(payee.address), amount + laterAmount, 'Recovered transfer balance mismatch');
     assert.equal(await router.nonces(payer.address), 2n, 'Recovered payer nonce mismatch');
     const recoveredReconciliation = await bounded('RPC CLI recovered receipt reconciliation',
-      () => cliRequest<{ checked: number; exceptions: unknown[] }>(recovery, '/api/reconcile', 'POST'), 15000);
+      () => cliRequest<{ checked: number; exceptions: unknown[] }>(finalRecovery, '/api/reconcile', 'POST'), 15000);
     assert.equal(recoveredReconciliation.checked, 2);
     assert.deepEqual(recoveredReconciliation.exceptions, []);
     const relayerNonceAfterCrash = await bounded(phase,
@@ -451,23 +529,45 @@ export async function verifyNetwork() {
     assert.equal(recoveredCheckpoint.journals.length, 2, 'Recovered payment must add exactly one journal');
     assert.equal(recoveredCheckpoint.audit.filter(event => event.payment_id === laterAccepted.row.id && event.action === 'settled').length, 1);
     assert.deepEqual(recoveredCheckpoint.context, checkpoint.context);
-    requireLiveCli(recovery);
+    assert.deepEqual(recoveredCheckpoint.schema, checkpoint.schema);
+    assert.deepEqual(recoveredCheckpoint.payments.filter(row => row.id !== laterAccepted.row.id),
+      checkpoint.payments.filter(row => row.id !== laterAccepted.row.id));
+    assert.deepEqual(recoveredCheckpoint.journals.filter(row => row.payment_id !== laterAccepted.row.id), checkpoint.journals);
+    assert.equal(recoveredCheckpoint.audit.length, checkpoint.audit.length + 1);
+    assert.deepEqual(recoveredCheckpoint.audit.slice(0, checkpoint.audit.length), checkpoint.audit);
+    assert.deepEqual({ ...recoveredCheckpoint.row, status: checkpoint.row.status, updated_at: checkpoint.row.updated_at,
+      block_number: checkpoint.row.block_number, block_hash: checkpoint.row.block_hash }, checkpoint.row,
+      'Only settlement status, timestamp and inclusion metadata may change the original payment evidence');
+    requireLiveCli(finalRecovery);
     requireCliOwnership();
-    await bounded('verified recovery RPC CLI cleanup stop and confirmed close', () => recovery.kill(), 6000);
-    const recoveryExit = await recovery.exited;
+    await bounded('verified final recovery RPC CLI cleanup stop and confirmed close', () => finalRecovery.kill(), 6000);
+    const recoveryExit = await finalRecovery.exited;
     assert.equal(recoveryExit.signal, 'SIGKILL');
     assert.deepEqual(ledgerSnapshot(observer, laterAccepted.row.id), recoveredCheckpoint);
     closeObserver();
     requireReleasedOwnership();
-    // Resume manual wallet acceptance only after all three actual CLI writers have closed.
+    // Resume manual wallet acceptance only after all four actual CLI writers have closed.
     assert.ok(cliHandles.every(handle => closedCliHandles.has(handle)), 'Parent must not reopen beside a live CLI');
     store = new Store(ledgerPath); storeOpen = true;
     service = new PaymentService(store, provider, relayer, router, CHAIN_ID, routerAddress, 2);
     assert.deepEqual(ledgerSnapshot(store.db, laterAccepted.row.id), recoveredCheckpoint,
       'Parent reopen must retain the autonomous CLI recovery checkpoint');
+    console.log(JSON.stringify({ check: 'rpc-cli-inclusion-crash', writerPid, firstRestartPid: restartedPid,
+      inclusionPid: recoveryPid, recoveryPid: finalRecoveryPid, forcedCrashCount: 3, inclusionExitSignal: inclusionExit.signal,
+      receiptBlock: included.block, receiptBlockHash: included.blockHash, commonHead: included.commonHead,
+      confirmationDepth: included.confirmationDepth, directPeerReceipts: pair.length,
+      gateMatchedAtCrash: gateAtCrash.matched, gateLiveAtCrash: gateAtCrash.live,
+      gateDeliveredAtCrash: gateAtCrash.delivered, gateReleasedAtCrash: gateAtCrash.released,
+      onchainPayeeBaseUnits: (amount + laterAmount).toString(), onchainPayerNonce: 2,
+      nativeNonceAtInclusion: included.nativeNonce, localStatusAtCrash: includedCheckpoint.row.status,
+      localJournalEntriesAtCrash: includedCheckpoint.journals.length, localSettledAuditsAtCrash,
+      originalReservation: true, transactionHash: pendingHash, checkpointRetainedAfterClose: true,
+      journalEntriesAfterRecovery: 2, settledAudits: 1, reconciliationChecked: recoveredReconciliation.checked,
+      reconciliationExceptions: recoveredReconciliation.exceptions.length }));
     console.log(JSON.stringify({ check: 'rpc-cli-crash-recovery', fileBacked: true,
-      writerPid, firstRestartPid: restartedPid, recoveryPid, forcedCrashCount: 2,
+      writerPid, firstRestartPid: restartedPid, inclusionPid: recoveryPid, recoveryPid: finalRecoveryPid, forcedCrashCount: 3,
       writerExitSignal: writerExit.signal, firstRestartExitSignal: restartedExit.signal,
+      inclusionExitSignal: inclusionExit.signal,
       recoveryStopSignal: recoveryExit.signal, checkpointRetained: true, deploymentContextRetained: true,
       ownershipVerified: true, ownershipReleasedAfterClose: true, chainId: CHAIN_ID, confirmations: 2,
       autonomousRecovery: true, originalReservation: true, transactionHash: pendingHash, nativeNonceBefore: relayerNonceBeforeCrash,
@@ -658,7 +758,7 @@ export async function verifyNetwork() {
       reconciliationExceptions: reconciliation.exceptions.length, ...walletAgreement }));
     console.log(JSON.stringify({ result: 'passed', elapsedMs: Date.now() - started,
       checks: ['four-validator-agreement', 'signed-settlement', 'one-validator-failure',
-        'two-validator-quorum-loss', 'rpc-cli-repeated-crash', 'quorum-restoration', 'rpc-cli-crash-recovery',
+        'two-validator-quorum-loss', 'rpc-cli-repeated-crash', 'quorum-restoration', 'rpc-cli-inclusion-crash', 'rpc-cli-crash-recovery',
         'post-quorum-settlement', 'validator-recovery',
         'erc1271-quorum-loss', 'erc1271-settlement', 'erc1271-quorum-recovery', 'erc1271-revocation'] }));
   } catch (error) {
@@ -675,11 +775,20 @@ export async function verifyNetwork() {
         handle.child.unref(); handle.child.stdout?.destroy(); handle.child.stderr?.destroy();
       }
     }
+    let receiptProxyClosed = true;
+    if (receiptProxy) {
+      try { await receiptProxy.close(); }
+      catch {
+        receiptProxyClosed = false;
+        console.error('Cleanup could not confirm receipt gate proxy closure; ledger retained');
+        process.exitCode = 1;
+      }
+    }
     try { closeObserver(); }
     catch { console.error('Cleanup could not close the read-only ledger observer; ledger retained'); process.exitCode = 1; }
-    if (cliHandles.some(handle => !closedCliHandles.has(handle))) {
+    if (cliHandles.some(handle => !closedCliHandles.has(handle)) || !receiptProxyClosed) {
       // An unconfirmed autonomous writer must not regain quorum against the retained ledger.
-      console.error('Cleanup skipped validator restoration because RPC CLI termination is unconfirmed; ledger retained');
+      console.error('Cleanup skipped validator restoration because CLI or receipt proxy closure is unconfirmed; ledger retained');
       process.exitCode = 1;
     } else {
       for (const validator of possiblyStopped) {
