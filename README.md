@@ -51,6 +51,7 @@ On the original Windows workspace, `Start-ClearLedger.ps1` can use the Node runt
 - Dashboard pages, overview and totals use 15-second client deadlines. Stalled responses retain the last received data and expose a retryable error. [Page deadline evidence](STATUS.md#dashboard-page-response-deadline) · [Resource refresh evidence](STATUS.md#dashboard-resource-refresh-deadline).
 - After a successful initial overview, per-asset totals refresh independently of later overview RPC failures or stalls, using the last successful chain/router context and metadata. See [refresh verification](docs/VALIDATION.md#independent-dashboard-refresh).
 - An actual RPC CLI commit-boundary crash test verifies rollback of uncommitted finalization writes and autonomous recovery of the original transaction. [Instrumentation and limits](STATUS.md#actual-cli-finalization-commit-crash).
+- A standalone settlement-event observer commits confirmed blocks and events with an atomic SQLite checkpoint, resumes after restart and refuses a replaced canonical checkpoint. It uses a separate database and no signer; financial journals and statuses are untouched. [Run one bounded pass](docs/INDEXER.md).
 - Oversized unfinished uploads close their connections after the fixed 422 response, allowing graceful listener close without client EOF. [Upload connection verification](STATUS.md#oversized-upload-connection-closure).
 - Dashboard directory requests complete with fixed 404 responses; regular asset bytes and security headers are preserved. [Static response verification](STATUS.md#dashboard-static-file-responses).
 - The four-validator Besu QBFT acceptance checks cover EOA and contract-wallet settlements, progress with one validator stopped, pending transactions with two stopped, recovery of the original reservations, queued wallet revocation and final node agreement.
@@ -60,10 +61,10 @@ On the original Windows workspace, `Start-ClearLedger.ps1` can use the Node runt
 | Path | Responsibility |
 | --- | --- |
 | `contracts/` | DemoUSD and SettlementRouter, with an attributed signature-check adaptation |
-| `src/` | API, durable journal, EVM adapter, settlement worker |
+| `src/` | API, durable journal, EVM adapter, settlement worker, separate event observations |
 | `web/` | React dashboard |
 | `tests/` | EVM, accounting, recovery, and HTTP integration tests |
-| `scripts/` | Compilation, build, demo, network setup, counting |
+| `scripts/` | Compilation, build, demo, network setup, event indexing, counting |
 | `network/` | Four-validator Besu development configuration |
 | `docs/` | Architecture, API, security, validation, provenance |
 | `upstream/besu-26.10.1/` | Besu release source with original LICENSE and NOTICE |
@@ -96,13 +97,13 @@ Detailed regression results and earlier failures retain their original source re
 
 ## More than 100,000 source lines
 
-The [machine-readable count](docs/source-count.json) records **648,773 nonblank source lines**, including comments and tests.
+The [machine-readable count](docs/source-count.json) records **650,228 nonblank source lines**, including comments and tests.
 
 | Source area | Files | Nonblank lines |
 | --- | --- | --- |
-| ClearLedger application area | 148 | 25,861 |
+| ClearLedger application area | 158 | 27,316 |
 | Attributed Besu snapshot | 4,484 | 622,912 |
-| Combined | 4,632 | 648,773 |
+| Combined | 4,642 | 650,228 |
 
 Package installs, lockfiles, JSON, documentation, generated output and databases are excluded. Application-area counting includes the clearly attributed OpenZeppelin-derived signature-check adaptation. Application code is MIT-licensed. Besu and dependencies retain their own licenses, and the consensus implementation belongs to Besu. [Provenance and licenses](docs/PROVENANCE.md).
 

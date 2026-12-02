@@ -144,7 +144,9 @@ Successful scans also return an additive `outstandingReviews` count from one fin
 
 The SQLite read path identifies block integers outside JavaScript's safe range as invalid provenance without rewriting their exact stored values. JavaScript/JSON reads of this invalid metadata can be approximate; they are not exact exposed provenance.
 
-Only payments submitted through this API are journaled. Direct contract calls and ordinary token transfers are not indexed. Overview returns bounded previews of the latest 100 payment records and 100 journal rows. The dashboard uses separate 25-row payment and journal pages, and per-asset totals rather than calculating global volume from overview previews.
+Only payments submitted through this API are journaled. A separate bounded event observer can record the configured router's `PaymentSettled` logs from calls outside the API, including multiple events in one transaction. It stores public observations and atomic block checkpoints in its own SQLite database, without changing the payment journal, status, audit or dashboard. It validates its saved canonical checkpoint before caught-up returns and preserves observations on reorganization refusal. Ordinary token transfers are outside its filter. Trusted-RPC omissions, independent completeness and automatic repair remain unverified. [Observer procedure and limits](INDEXER.md).
+
+Overview returns bounded previews of the latest 100 payment records and 100 journal rows. The dashboard uses separate 25-row payment and journal pages, and per-asset totals rather than calculating global volume from overview previews.
 
 Dashboard cursor history belongs to one authentication, network, collection, and payment-filter context. Navigation commits only after a successful response. Superseded requests are aborted and late completions ignored. The newest page can refresh periodically; older pages stay still until navigation or an explicit return to latest. These cursors preserve an insertion range, not a transactional snapshot of changing payment statuses. Journal history has no current payment status field, and is not labelled as currently canonical settlement.
 

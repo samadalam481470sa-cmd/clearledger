@@ -1,0 +1,69 @@
+# Settlement event observations
+
+`npm run index:events` reads confirmed `PaymentSettled` events from a configured router into a separate SQLite observation database. Each invocation performs one bounded pass and exits. It can observe router calls made outside ClearLedger's API, including several settlements emitted by one authorized batching transaction.
+
+The observer does not sign, broadcast, accept payments, create transfer journals, change payment statuses or call financial reconciliation. Its event count describes received observations, not balances, reserves or independently proven chain completeness. [Verification and limits](../STATUS.md#durable-settlement-event-observer).
+
+## Run one pass
+
+Use a running development RPC and the address of its deployed SettlementRouter. From the repository directory in PowerShell:
+
+```powershell
+$env:RPC_URL = 'http://127.0.0.1:8545'
+$env:CHAIN_ID = '20261024'
+$env:ROUTER_ADDRESS = '<deployed SettlementRouter address>'
+$env:INDEXER_DB_PATH = 'data/settlement-observations.sqlite'
+$env:INDEX_FROM_BLOCK = '0'
+npm run index:events
+```
+
+No relayer private key or API token is needed. `INDEXER_DB_PATH` is required and never falls back to the financial `DB_PATH`. The CLI resolves it against the current directory and creates its parent directory after RPC identity/code checks. Keep this database separate from the payment ledger; generated databases belong under ignored runtime paths and must not be committed.
+
+| Setting | Meaning |
+| --- | --- |
+| `RPC_URL` | Required HTTP(S) RPC endpoint; never persisted in the observation context or printed on failure |
+| `CHAIN_ID` | Required positive JavaScript-safe chain ID, matched to the provider |
+| `ROUTER_ADDRESS` | Required nonzero router address; CLI requires currently nonempty code |
+| `INDEXER_DB_PATH` | Required durable SQLite path, independent of `DB_PATH`; CLI refuses `:memory:` |
+| `INDEX_FROM_BLOCK` | Required first included height, from 0 through 9,007,199,254,740,990; earlier history is excluded |
+| `INDEX_CONFIRMATIONS` | Required depth for new observations: default 2, supported 1..1024 |
+| `INDEX_MAX_BLOCKS` | Maximum blocks committed this pass: default 32, supported 1..64 |
+| `RPC_TIMEOUT_MS` | Existing per-exchange RPC timeout: default 5,000 ms, supported 1..60,000 |
+
+These budgets limit blocks and individual HTTP exchanges, not total wall-clock duration or RPC response size. Each block may contain at most 10,000 matching events. The CLI is a one-shot tool, with no background scheduler, HTTP endpoint or dashboard integration.
+
+Successful stdout contains one JSON report. `fromBlock` is the next height at entry, `nextBlock` is the next height after this pass, and `indexedBlocks`/`indexedEvents` count only this invocation's new observations. `checkpoint` identifies the last committed block, or is null before the first commit. `confirmedHead` is the fixed initial head minus confirmation depth plus one, or null when that is negative. Rerun the command to continue; a caught-up run adds no blocks or events.
+
+## Durable boundary
+
+`observation_context` binds version, chain ID, genesis hash, normalized router, first height and confirmation policy. Changing a bound value refuses the existing database. Initialization accepts only an empty, unmarked user schema or this observer's recognized schema; financial/unknown schemas and empty databases carrying another application ID or schema version are refused before DDL or persistent journal-mode changes.
+
+The separate `observed_blocks`, `observed_events` and `observation_checkpoint` tables retain block headers, decoded public fields and original topics/data bytes in normalized hexadecimal form. Empty blocks are recorded too. Observation identity includes block/log position; transaction hash alone is not unique because one outer transaction can emit multiple settlements. Repeated payer/payment IDs are refused.
+
+Each append uses one synchronous `BEGIN IMMEDIATE` transaction for the block, all its events and the checkpoint. A saved expected checkpoint is compared inside that transaction, so stale concurrent work cannot append against a different tip. Blocks must be contiguous and link to the previous hash. WAL and `synchronous=FULL` apply to the recognized observation database. The Store API permits an exact historical replay as a no-write operation only when header, count and the entire ordered event set agree; changed or incomplete replay is refused. CLI resume starts after the saved checkpoint and does not refetch all older events.
+
+Earlier blocks can remain committed if a later block fails during the bounded pass. Inspect the retained checkpoint before retrying. This is atomicity per block, without an overall scan transaction or a process/distributed lease.
+
+For an explicit public-data read, the observation database supports:
+
+```sql
+SELECT block_number, log_index, transaction_hash, payer, payee, token, amount
+FROM observed_events
+ORDER BY block_number, log_index;
+```
+
+Amounts are exact base-unit strings. The observer stores no signatures, raw signed transactions, private keys or API tokens.
+
+## Canonical evidence and refusal
+
+Before deciding that it is caught up, every pass checks network/genesis and rechecks the saved checkpoint against the provider. For each new block it checks parent continuity, captures a copied transaction list, requests only that router/event at that height, and validates emitter, block/transaction provenance, safe distinct log positions and transaction ordering. Multiple matching events from the same transaction are supported. All four topics and all data bytes must agree with a full ABI decode/re-encode. Formatted removed logs are rejected; ethers can normalize missing/null removal flags to false.
+
+The block header and transaction list are reread after event lookup, before the atomic append. A changed canonical checkpoint or block linkage stops the pass with a fixed reorganization diagnostic, preserving prior observations. Missing or failing RPC evidence also stops without advancing the affected block. The CLI omits raw RPC/storage/configuration errors from its diagnostics.
+
+Retain a refused observation database for review. This increment has no automatic rewind, deletion, replacement history, journal reversal or repair. Reusing a new database is an explicit new observation history, not proof that retained evidence has been reconciled.
+
+## Evidence boundaries
+
+The native development-EVM test invokes the actual one-shot CLI across empty-block indexing, restart/resume, two real settlements sharing one transaction, a caught-up restart and an alternate-chain checkpoint refusal. Snapshot comparisons retain the financial database's schema, records and audit; its parent connection's write count remains unchanged. Separate native SQLite controls interrupt an actual append transaction before COMMIT, require exact rollback before reopening, then commit once and replay without writes. [Source-bound results](../STATUS.md#durable-settlement-event-observer).
+
+RPC block/log consistency is trusted observation, not independent authentication. Coherent omitted or fabricated logs, runtime contract attestation, hostile storage, arbitrary hardware/power loss, independent failure domains, long-running operation and automatic reorganization repair remain outside this increment. Checkpoint validation is a point check, not an atomic chain snapshot. The observer does not establish completeness of API journals, index ordinary token-transfer logs, prove wallet authorization from an event, or alter the existing financial settlement/reconciliation rules. Live Besu indexer acceptance and browser verification remain separate work.
