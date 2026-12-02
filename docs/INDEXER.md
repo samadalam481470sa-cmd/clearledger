@@ -36,7 +36,7 @@ Successful stdout contains one JSON report. `fromBlock` is the next height at en
 
 ## Durable boundary
 
-`observation_context` binds version, chain ID, genesis hash, normalized router, first height and confirmation policy. Changing a bound value refuses the existing database. Initialization accepts only an empty, unmarked user schema or this observer's recognized schema; financial/unknown schemas and empty databases carrying another application ID or schema version are refused before DDL or persistent journal-mode changes.
+`observation_context` binds version, chain ID, genesis hash, normalized router, first height and confirmation policy. Changing a bound value refuses the existing database. Initialization accepts only an empty, unmarked user schema or this observer's recognized schema; financial/unknown schemas and empty databases carrying a nonzero `application_id` or `user_version` are refused before DDL or persistent journal-mode changes.
 
 The separate `observed_blocks`, `observed_events` and `observation_checkpoint` tables retain block headers, decoded public fields and original topics/data bytes in normalized hexadecimal form. Empty blocks are recorded too. Observation identity includes block/log position; transaction hash alone is not unique because one outer transaction can emit multiple settlements. Repeated payer/payment IDs are refused.
 
@@ -65,5 +65,7 @@ Retain a refused observation database for review. This increment has no automati
 ## Evidence boundaries
 
 The native development-EVM test invokes the actual one-shot CLI across empty-block indexing, restart/resume, two real settlements sharing one transaction, a caught-up restart and an alternate-chain checkpoint refusal. Snapshot comparisons retain the financial database's schema, records and audit; its parent connection's write count remains unchanged. Separate native SQLite controls interrupt an actual append transaction before COMMIT, require exact rollback before reopening, then commit once and replay without writes. [Source-bound results](../STATUS.md#durable-settlement-event-observer).
+
+Reviewed source `ecd72f1831001f8692c274ae663239c70d25db1e` passed all 1,644 regular CI tests, including the 46 new observation controls, strict typecheck, build and count. The actual CLI/EVM case took 5,890.941911 ms; the separate SQLite commit-crash case took 339.093653 ms. The same source passed the existing 15-check Besu financial scenario for compatibility; that scenario does not run the observer. [Regular CI](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/46984828734) · [Besu compatibility CI](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/46984828483).
 
 RPC block/log consistency is trusted observation, not independent authentication. Coherent omitted or fabricated logs, runtime contract attestation, hostile storage, arbitrary hardware/power loss, independent failure domains, long-running operation and automatic reorganization repair remain outside this increment. Checkpoint validation is a point check, not an atomic chain snapshot. The observer does not establish completeness of API journals, index ordinary token-transfer logs, prove wallet authorization from an event, or alter the existing financial settlement/reconciliation rules. Live Besu indexer acceptance and browser verification remain separate work.
