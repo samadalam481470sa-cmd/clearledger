@@ -4,6 +4,7 @@ import { AssetMetadataRegistry, AssetTotalsPanel, PageNavigation } from './views
 import { PaymentHistoryRow, PaymentLookupPanel, PaymentReceiptSnapshot, type ReceiptSnapshot } from './payment-history.tsx';
 import { demoPaymentSnapshot, newDemoPaymentAttempt, PaymentLookup, requestDemoPayment, type DemoPaymentAttempt, type PaymentLookupState } from './payment-lookup.ts';
 import { startPolling } from './polling.ts';
+import { requestReconciliation } from './reconciliation.ts';
 import { emptyTotals, reduceTotals, totalsCounts, type TotalsReport } from './totals.ts';
 import {
   CursorPager, PAGE_SIZE, assetRegistry, formatAssetAmount, pagePath,
@@ -259,9 +260,11 @@ function App() {
     const controller = new AbortController();
     posts.current.add(controller); setBusy(true);
     try {
-      const result = await request<{ checked: number; exceptions: string[]; outstandingReviews?: number }>('reconcile', {
-        method: 'POST', signal: controller.signal
-      });
+      const result = await requestReconciliation(signal =>
+        request<{ checked: number; exceptions: string[]; outstandingReviews?: number }>('reconcile', {
+          method: 'POST', signal
+        }), controller.signal);
+
       if (session.current !== activeSession || controller.signal.aborted) return;
       const checked = result.checked + (result.checked === 1 ? ' settled payment' : ' settled payments');
       const count = result.outstandingReviews;
@@ -274,7 +277,7 @@ function App() {
       refreshAfterMutation();
     } catch (e) {
       if (session.current === activeSession && !controller.signal.aborted)
-        setNotice('Reconciliation did not complete. ' + (e instanceof Error ? e.message : 'Try again after the connection recovers.'));
+        setNotice('Reconciliation result unavailable. ' + (e instanceof Error ? e.message : 'Try again after the connection recovers.'));
     } finally {
       posts.current.delete(controller);
       if (session.current === activeSession) setBusy(false);

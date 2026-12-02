@@ -326,6 +326,10 @@ RPC exceptions propagate without marking the affected payment for review merely 
 
 SQLite block integers outside JavaScript's safe integer range are invalid provenance. The exact SQLite value remains unchanged, but JavaScript/JSON reads of that invalid metadata can be approximate; API output must not be treated as an exact representation of it.
 
+### Dashboard reconciliation response deadline
+
+The dashboard gives each explicit Reconcile response a 60-second client deadline, including JSON-body parsing. Expiry stops the wait, aborts that client request and reports that the server may still finish; inspect refreshed payment history before retrying. The action becomes available again, with no automatic resubmission. A late result cannot refresh the dashboard or overwrite the timeout notice. Authentication changes and unmounting retain their parent-cancellation/session guards. This is a client wait limit, not a server scan deadline or rollback: already-started reconciliation can continue and commit review flags after the client disconnects. The server still drains the actual handler before resource closure. [Evidence and limits](../STATUS.md#dashboard-reconciliation-response-deadline).
+
 ### Concurrent reconciliation
 
 Simultaneous reconciliation calls on one `PaymentService` instance share its active scan, with a separate result object and exception array for each caller. A joining caller receives that scan's initial insertion boundary and changing status-membership semantics, not a fresh private snapshot. Completion or rejection clears the active scan; the next call starts fresh, with no completed-result cache. RPC failure propagates to all waiters, and prior review flags already committed by the scan remain.
