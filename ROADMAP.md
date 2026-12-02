@@ -26,7 +26,7 @@ The extended recovery test now requires 201 historical settlements and eight fro
 
 A controlled actual-CLI test now kills a test-instrumented writer immediately before SQLite finalization COMMIT, verifies its uncommitted journal/status/audit writes are invisible to a fresh reader, and requires exact rollback before autonomous normal restart. Local and reference Linux regular CI passed; Besu compatibility passed separately. [Evidence and limits](STATUS.md#actual-cli-finalization-commit-crash).
 
-The explicit dashboard Reconcile response now has a 60-second client deadline; timeout guidance explains the server may still finish and no automatic resubmission occurs. The native HTTP control retains shutdown draining and proves a late review/audit commit survives reopen after the client disconnects. Local checks/build passed; source-bound publication CI remains pending. Browser/mounted App interaction remains unverified. [Evidence and limits](STATUS.md#dashboard-reconciliation-response-deadline).
+The explicit dashboard Reconcile response now has a 60-second client deadline; timeout guidance explains the server may still finish and no automatic resubmission occurs. The native HTTP control retains shutdown draining and proves a late review/audit commit survives reopen after the client disconnects. Reviewed source `afb8f74a5be7e36c24feccc57bdec718fbff2f1c` is public and local checks/build passed; its regular CI has no listed push run as of December 2, 2026, 17:09 UTC. Check that source before treating this increment as verified. Browser/mounted App interaction remains unverified. [Evidence and limits](STATUS.md#dashboard-reconciliation-response-deadline).
 
 ## Next increments
 
