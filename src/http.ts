@@ -70,7 +70,9 @@ export function makeServer(options: HttpOptions) {
     if (req.headers.origin && !hosts.some(h => req.headers.origin === 'http://' + h)) {
       json(res, 403, { error: 'Cross-origin request rejected' }); return;
     }
-    const url = new URL(req.url ?? '/', 'http://' + host);
+    let url: URL;
+    try { url = new URL(req.url ?? '/', 'http://' + host); }
+    catch { json(res, 400, { error: 'Invalid request target' }); return; }
     try {
       if (req.method === 'GET' && url.pathname === '/healthz') {
         await service.provider.getBlockNumber();
