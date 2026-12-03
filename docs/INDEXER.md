@@ -72,6 +72,12 @@ A separate native development-EVM control now interrupts the actual one-shot CLI
 
 The preload has no production switch, uses only fixed task-owned sibling files and emits an explicit public witness. Parent chain/provider survival, physical WAL flush/power loss, arbitrary timing and an observer crash on Besu remain outside this native control.
 
+## Bounded history and log-query outage control
+
+A separate actual-CLI development-EVM control now covers a stationary confirmed range [0,140), with two genuine two-payment batches at blocks 63 and 100. The first pass stops at the configured maximum of 64 blocks. A later HTTP 503 on the log query at 100 must retain the successfully committed prefix through 99 while leaving the failed block uncommitted. After explicit healing, the CLI resumes from 100, records the remaining history/events once and preserves all four observations on a caught-up repeat. A nonempty signed financial row remains queued unchanged.
+
+Failure does not imply that the whole pass was rolled back: inspect the durable checkpoint and rerun the same configuration. This native control compares known public event/receipt fields and logical database snapshots; it does not establish independent completeness, prolonged operation or physical storage durability. All three native CLI cases passed on Windows/Node 24.22.1 with strict typecheck; the new history/outage case took 29,588.0516 ms. Source-bound publication CI remains pending. [Evidence and limits](../STATUS.md#bounded-observer-history-outage-recovery).
+
 ## Evidence boundaries
 
 The native development-EVM test invokes the actual one-shot CLI across empty-block indexing, restart/resume, two real settlements sharing one transaction, a caught-up restart and an alternate-chain checkpoint refusal. Snapshot comparisons retain the financial database's schema, records and audit; its parent connection's write count remains unchanged. Separate native SQLite controls interrupt an actual append transaction before COMMIT, require exact rollback before reopening, then commit once and replay without writes. [Source-bound results](../STATUS.md#durable-settlement-event-observer).

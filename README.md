@@ -80,7 +80,7 @@ npm run source:count -- --check
 
 Regular GitHub CI runs two independent native Node test shards with file concurrency one in each job. The existing `verify` status waits for both shards and fails unless their combined result is success; matrix fail-fast is disabled so a failure in either shard does not cancel the other. Each shard job retains the pinned toolchain, fresh install, vendored-source verification, typecheck, build and source-count checks. The local `npm test` command still runs the full suite serially. This partitions test files rather than imposing a per-test time limit or guaranteeing balanced runtimes.
 
-The results below belong to the stated source revisions. Documentation-only commits can follow those revisions. The actual observer CLI pre-COMMIT crash/restart control passed local and completed Linux verification. [Control and limits](STATUS.md#actual-observer-cli-commit-crash). Source `c79d539` passed both the 1,645-test regular suite and the 16-check Besu compatibility scenario, including three normal observer processes. [Procedure and limits](STATUS.md#besu-settlement-event-observer-acceptance).
+The results below belong to the stated source revisions. Documentation-only commits can follow those revisions. A new native observer history/outage control passed local verification and awaits publication CI. [Control and limits](STATUS.md#bounded-observer-history-outage-recovery). The actual observer CLI pre-COMMIT crash/restart control passed local and completed Linux verification. [Control and limits](STATUS.md#actual-observer-cli-commit-crash). Source `c79d539` passed both the 1,645-test regular suite and the 16-check Besu compatibility scenario, including three normal observer processes. [Procedure and limits](STATUS.md#besu-settlement-event-observer-acceptance).
 
 | Verification | Reviewed source | Completed evidence |
 | --- | --- | --- |
@@ -97,13 +97,13 @@ Detailed regression results and earlier failures retain their original source re
 
 ## More than 100,000 source lines
 
-The [machine-readable count](docs/source-count.json) records **650,738 nonblank source lines**, including comments and tests.
+The [machine-readable count](docs/source-count.json) records **650,989 nonblank source lines**, including comments and tests.
 
 | Source area | Files | Nonblank lines |
 | --- | --- | --- |
-| ClearLedger application area | 160 | 27,826 |
+| ClearLedger application area | 160 | 28,077 |
 | Attributed Besu snapshot | 4,484 | 622,912 |
-| Combined | 4,644 | 650,738 |
+| Combined | 4,644 | 650,989 |
 
 Package installs, lockfiles, JSON, documentation, generated output and databases are excluded. Application-area counting includes the clearly attributed OpenZeppelin-derived signature-check adaptation. Application code is MIT-licensed. Besu and dependencies retain their own licenses, and the consensus implementation belongs to Besu. [Provenance and licenses](docs/PROVENANCE.md).
 
