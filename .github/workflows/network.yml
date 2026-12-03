@@ -11,12 +11,14 @@ on:
       - network/**
       - scripts/network.ts
       - scripts/verify-network.ts
+      - scripts/index-events.ts
       - scripts/quorum-observation.ts
       - scripts/deploy-network.ts
       - contracts/**
       - src/**
       - shared/**
       - tests/fixtures/cli-server.ts
+      - tests/fixtures/event-indexer-cli.ts
       - tests/fixtures/mined-receipt-gate.ts
       - tests/fixtures/finalize-commit-gate.js
       - tests/fixtures/compile-wallet.ts

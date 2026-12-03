@@ -16,7 +16,7 @@ A conservative cumulative-gas check now retains unresolved reservations or flags
 
 Fresh payment and journal cursors reject unsupported insertion maxima with fixed HTTP 400 errors while previously issued cursors retain their captured range. This preserves the ledger and does not add arbitrary 64-bit or mixed-nonpositive insertion support. [Boundary verification](STATUS.md#exact-pagination-range-boundaries).
 
-The count is 650,228 nonblank source lines, comprising 27,316 application-area lines and 622,912 attributed Besu lines, including comments and tests. The application area includes the attributed signature-check adaptation. Historical measurements and earlier failures remain tied to their recorded revisions in [STATUS.md](STATUS.md) and [VALIDATION.md](docs/VALIDATION.md).
+The count is 650,451 nonblank source lines, comprising 27,539 application-area lines and 622,912 attributed Besu lines, including comments and tests. The application area includes the attributed signature-check adaptation. Historical measurements and earlier failures remain tied to their recorded revisions in [STATUS.md](STATUS.md) and [VALIDATION.md](docs/VALIDATION.md).
 
 Dashboard static serving now completes directory requests with fixed 404 responses and reads regular files before sending success headers. Native HTTP controls preserve asset bytes/security headers and verify zero payment/RPC calls; generic filesystem failures use a fixed 500 diagnostic. Completed regular and Besu CI remain recorded at their respective source revisions. [Verification and limits](STATUS.md#dashboard-static-file-responses).
 
@@ -29,6 +29,8 @@ A controlled actual-CLI test now kills a test-instrumented writer immediately be
 The explicit dashboard Reconcile response has a 60-second client deadline; timeout guidance explains that the server may still finish and no automatic resubmission occurs. The native HTTP control retains shutdown draining and proves a late review/audit commit survives reopen after disconnection. Reviewed source `afb8f74a5be7e36c24feccc57bdec718fbff2f1c` passed all 1,598 regular CI tests, typecheck, build, source count and the aggregate gate. Browser/mounted App interaction remains unverified. [Evidence and limits](STATUS.md#dashboard-reconciliation-response-deadline).
 
 A bounded settlement-event observer now has its own durable database, atomic block checkpoints, canonical revalidation and exact no-write Store replay. Its actual CLI control indexes two outside-API settlements sharing one transaction, resumes after reopen and retains evidence when the canonical checkpoint changes. All 46 new cases and the full 1,644-test regular CI suite passed; the existing 15-check Besu financial compatibility scenario also passed. It does not repair journals or prove RPC completeness. [Procedure](docs/INDEXER.md) · [Evidence and limits](STATUS.md#durable-settlement-event-observer).
+
+The network driver now adds three actual observer processes to compare the two EOA settlements and later wallet event, resume from durable checkpoints and retain all three events on a zero-new-event pass. Financial state and mined relayer nonce must stay unchanged. Local verification passed; the new 16-check live Besu scenario awaits publication CI. [Procedure and limits](STATUS.md#besu-settlement-event-observer-acceptance).
 
 ## Next increments
 

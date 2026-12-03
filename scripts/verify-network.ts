@@ -13,11 +13,15 @@ import { PaymentService } from '../src/service.ts';
 import { paymentTypes } from '../src/payment.ts';
 import { bindDatabaseContext } from '../src/database-context.ts';
 import { acquireDatabaseOwnership, DatabaseOwnershipError } from '../src/database-ownership.ts';
+import { EventObservationStore, type Checkpoint, type ObservationContext, type ObservedSettlement } from '../src/event-index-store.ts';
+import { settlementInterface, SETTLEMENT_TOPIC } from '../src/event-observation.ts';
+import { type EventIndexReport } from '../src/event-indexer.ts';
 import { compile } from './compile.ts';
 import { observeHalted, QuorumObservationError } from './quorum-observation.ts';
 import { compileTestWallet } from '../tests/fixtures/compile-wallet.ts';
 import { startCli, type CliHandle } from '../tests/fixtures/cli-server.ts';
 import { createMinedReceiptGateProxy } from '../tests/fixtures/mined-receipt-gate.ts';
+import { startEventIndexer, stopEventIndexer, type IndexerCliHandle } from '../tests/fixtures/event-indexer-cli.ts';
 
 const CHAIN_ID = 20261024;
 const COMPOSE_FILE = resolve('network/compose.yaml');
@@ -48,6 +52,12 @@ interface FinalizationWitness {
   counts: { journals: number; audit: number; targetSettledAudits: number;
     targetAcceptedAudits: number; targetPreparedAudits: number };
 }
+interface ObservationSnapshot {
+  checkpoint: Checkpoint | null;
+  blocks: { number: number; hash: string; parentHash: string; eventCount: number }[];
+  events: ObservedSettlement[];
+}
+type ObservedPayment = Pick<ObservedSettlement, 'paymentId' | 'payer' | 'payee' | 'token' | 'amount' | 'nonce'>;
 
 function sameEvidence(actual: unknown, expected: unknown, label: string) {
   // Never attach persisted signatures or signed bytes to an assertion error.
@@ -70,6 +80,48 @@ function ledgerSnapshot(db: DatabaseSync, paymentId: string): LedgerSnapshot {
     db.exec('COMMIT');
     return snapshot;
   } catch (error) { db.exec('ROLLBACK'); throw error; }
+}
+
+function observationSnapshot(path: string, context: ObservationContext): ObservationSnapshot {
+  // The CLI has closed its connection. Reopen the production store to verify persistence.
+  const observations = new EventObservationStore(path, context);
+  try {
+    sameEvidence(observations.context(), context, 'Observer deployment context must survive reopen');
+    const blocks = observations.db.prepare('SELECT number,hash,parent_hash,event_count FROM observed_blocks ORDER BY number')
+      .all().map(row => ({ number: Number(row.number), hash: String(row.hash),
+        parentHash: String(row.parent_hash), eventCount: Number(row.event_count) }));
+    const events = blocks.flatMap(block => observations.eventsForBlock(block.number));
+    const count = observations.db.prepare('SELECT COUNT(*) AS count FROM observed_events').get()!.count;
+    assert.equal(Number(count), events.length, 'Global observation count must include every persisted event');
+    assert.equal(blocks.reduce((sum, block) => sum + block.eventCount, 0), events.length,
+      'Persisted block event counts must cover the global observation set');
+    return { checkpoint: observations.checkpoint(), blocks, events };
+  } finally { observations.close(); }
+}
+
+function eventIndexReport(handle: IndexerCliHandle): EventIndexReport {
+  assert.ok(handle.closed && !handle.output.spawnFailed && !handle.output.overflow,
+    'Observer must close successfully without a startup or output-limit failure');
+  const lines = handle.output.stdout.trim().split(/\r?\n/);
+  assert.equal(lines.length, 1, 'Observer must emit one public JSON report');
+  const report = JSON.parse(lines[0]) as Record<string, unknown>;
+  assert.ok(report && !Array.isArray(report) && report.result === 'indexed', 'Observer public report is invalid');
+  sameEvidence(Object.keys(report).sort(), ['result', 'fromBlock', 'nextBlock', 'indexedBlocks', 'indexedEvents',
+    'confirmedHead', 'checkpoint'].sort(), 'Observer report must contain only public indexing results');
+  for (const key of ['fromBlock', 'nextBlock', 'indexedBlocks', 'indexedEvents', 'confirmedHead'] as const)
+    assert.ok(typeof report[key] === 'number' && Number.isSafeInteger(report[key]) && report[key] >= 0,
+      'Observer report heights and counts must be nonnegative integers');
+  assert.ok(report.checkpoint && typeof report.checkpoint === 'object' && !Array.isArray(report.checkpoint),
+    'Observer report must retain a checkpoint');
+  const checkpoint = report.checkpoint as Record<string, unknown>;
+  assert.ok(Number.isSafeInteger(checkpoint.number) && Number(checkpoint.number) >= 0 &&
+    typeof checkpoint.hash === 'string' && /^0x[0-9a-f]{64}$/.test(checkpoint.hash),
+  'Observer checkpoint identity must be public and complete');
+  sameEvidence(Object.keys(checkpoint).sort(), ['hash', 'number'], 'Observer checkpoint must contain only its public identity');
+  // Select fields instead of forwarding any unvalidated child output to CI logs.
+  return { fromBlock: Number(report.fromBlock), nextBlock: Number(report.nextBlock),
+    indexedBlocks: Number(report.indexedBlocks), indexedEvents: Number(report.indexedEvents),
+    confirmedHead: Number(report.confirmedHead), checkpoint: { number: Number(checkpoint.number), hash: checkpoint.hash } };
 }
 
 function sameValidatorSet(actual: unknown, expected: string[]): boolean {
@@ -100,10 +152,12 @@ export async function verifyNetwork() {
   // Keep acceptance data in a new task-owned directory, separate from generated keys.
   const ledgerDirectory = mkdtempSync(join(resolve('network/generated'), 'acceptance-ledger-'));
   const ledgerPath = join(ledgerDirectory, 'journal.sqlite');
+  const observationPath = join(ledgerDirectory, 'settlement-observations.sqlite');
   let store = new Store(ledgerPath), storeOpen = true;
   const providers = PORTS.map(port => createRpcProvider('http://127.0.0.1:' + port, 3000));
   const cliHandles: CliHandle[] = [];
   const closedCliHandles = new Set<CliHandle>();
+  const indexerHandles: IndexerCliHandle[] = [];
   let observer: DatabaseSync | undefined;
   let receiptProxy: Awaited<ReturnType<typeof createMinedReceiptGateProxy>> | undefined;
 
@@ -683,6 +737,111 @@ export async function verifyNetwork() {
     assert.ok(recovered.height >= laterSettled.block_number!, 'Restarted validator did not catch up');
     console.log(JSON.stringify({ check: 'validator-recovery', ...recovered }));
 
+    const observationContext: ObservationContext = { chainId: CHAIN_ID, genesisHash: genesis.hash.toLowerCase(),
+      router: routerAddress.toLowerCase(), startBlock: 0, confirmations: 2 };
+    async function verifyObservedSettlements(snapshot: ObservationSnapshot,
+      expected: { payment: ObservedPayment; row: RecordRow }[]) {
+      assert.equal(snapshot.events.length, expected.length, 'Observer must persist exactly the known settlements globally');
+      assert.equal(new Set(snapshot.events.map(event => event.paymentId)).size, expected.length,
+        'Every observed payment must be distinct');
+      for (const { payment: expectedPayment, row } of expected) {
+        const journal = store.journal(row.id);
+        assert.ok(journal && row.status === 'settled' && row.tx_hash && row.block_hash && row.block_number !== null,
+          'Expected financial journal must have complete settlement provenance');
+        const event = snapshot.events.find(item => item.paymentId === expectedPayment.paymentId.toLowerCase());
+        assert.ok(event, 'Known settlement must be present in the observation store');
+        sameEvidence({ paymentId: event.paymentId, payer: event.payer, payee: event.payee, token: event.token,
+          amount: event.amount, nonce: event.nonce, transactionHash: event.transactionHash,
+          blockNumber: event.blockNumber, blockHash: event.blockHash },
+        { paymentId: expectedPayment.paymentId.toLowerCase(), payer: expectedPayment.payer.toLowerCase(),
+          payee: expectedPayment.payee.toLowerCase(), token: expectedPayment.token.toLowerCase(),
+          amount: expectedPayment.amount, nonce: expectedPayment.nonce, transactionHash: row.tx_hash.toLowerCase(),
+          blockNumber: row.block_number, blockHash: row.block_hash.toLowerCase() },
+        'Observed settlement fields must match the accepted payment and settled financial row');
+        sameEvidence({ token: event.token, payer: event.payer, payee: event.payee, amount: event.amount,
+          transactionHash: event.transactionHash, blockNumber: event.blockNumber, blockHash: event.blockHash },
+        { token: journal.token.toLowerCase(), payer: journal.debit_account.toLowerCase(),
+          payee: journal.credit_account.toLowerCase(), amount: journal.amount,
+          transactionHash: journal.tx_hash.toLowerCase(), blockNumber: journal.block_number,
+          blockHash: journal.block_hash.toLowerCase() }, 'Observed settlement must match its financial journal');
+        const receipt = await bounded('observer receipt provenance', () => provider.getTransactionReceipt(row.tx_hash!), 10000);
+        assert.ok(receipt?.status === 1 && receipt.hash.toLowerCase() === event.transactionHash &&
+          receipt.blockNumber === event.blockNumber && receipt.blockHash.toLowerCase() === event.blockHash,
+        'Observed transaction must have its original successful receipt');
+        const logs = receipt.logs.filter(log => log.address.toLowerCase() === observationContext.router &&
+          log.topics[0]?.toLowerCase() === SETTLEMENT_TOPIC.toLowerCase());
+        assert.equal(logs.length, 1, 'Known receipt must contain exactly one router settlement event');
+        const encoded = settlementInterface.encodeEventLog(settlementInterface.getEvent('PaymentSettled')!,
+          [expectedPayment.paymentId, expectedPayment.payer, expectedPayment.payee, expectedPayment.token,
+            expectedPayment.amount, expectedPayment.nonce]);
+        sameEvidence({ transactionIndex: event.transactionIndex, logIndex: event.logIndex,
+          topics: event.topics, data: event.data },
+        { transactionIndex: receipt.index, logIndex: logs[0].index,
+          topics: encoded.topics.map(topic => topic.toLowerCase()), data: encoded.data.toLowerCase() },
+        'Observed log position and canonical bytes must match the accepted payment receipt');
+        sameEvidence({ topics: event.topics, data: event.data },
+          { topics: logs[0].topics.map(topic => topic.toLowerCase()), data: logs[0].data.toLowerCase() },
+          'Observed canonical bytes must match the original router log');
+      }
+    }
+    async function runObserver(label: string, expectedNewEvents: number, expectedFrom: number,
+      expected: { payment: ObservedPayment; row: RecordRow }[], retained?: ObservationSnapshot) {
+      phase = label;
+      const financialBefore = ledgerSnapshot(store.db, laterAccepted.row.id);
+      const changesBefore = store.db.prepare('SELECT total_changes() AS count').get()!.count;
+      const minedNonceBefore = await bounded(label, () => provider.getTransactionCount(relayer.address, 'latest'), 10000);
+      let handle!: IndexerCliHandle;
+      const exit = await bounded(label, () => {
+        handle = startEventIndexer({ RPC_URL: 'http://127.0.0.1:' + PORTS[0], CHAIN_ID: String(CHAIN_ID),
+          ROUTER_ADDRESS: routerAddress, INDEXER_DB_PATH: observationPath,
+          INDEX_FROM_BLOCK: '0', INDEX_CONFIRMATIONS: '2', INDEX_MAX_BLOCKS: '64', RPC_TIMEOUT_MS: '3000',
+          // This sentinel is the actual financial path; the observer must ignore DB_PATH.
+          DB_PATH: ledgerPath, TEMP: ledgerDirectory, TMP: ledgerDirectory, TMPDIR: ledgerDirectory
+        }, child => { indexerHandles.push(child); });
+        return handle.exit;
+      }, 30000);
+      assert.ok(handle.closed && exit.code === 0 && exit.signal === null,
+        'Observer must complete naturally with exit zero, before cleanup');
+      const pid = handle.child.pid;
+      assert.ok(pid && pid !== process.pid && indexerHandles.every(other => other === handle || other.child.pid !== pid),
+        'Each observer invocation must have a distinct child process');
+      assert.ok(!handle.output.stdout.includes('unused-indexer-signer-sentinel') &&
+        !handle.output.stderr.includes('unused-indexer-signer-sentinel') &&
+        !handle.output.stdout.includes('unused-indexer-api-sentinel') &&
+        !handle.output.stderr.includes('unused-indexer-api-sentinel'), 'Observer must not disclose environment sentinels');
+      const report = eventIndexReport(handle);
+      sameEvidence(ledgerSnapshot(store.db, laterAccepted.row.id), financialBefore,
+        'Observer CLI must not change financial payments, journals, audit, context, sequence or schema');
+      assert.ok(store.db.prepare('SELECT total_changes() AS count').get()!.count === changesBefore,
+        'Observer CLI must not change the parent financial connection total_changes counter');
+      const minedNonceAfter = await bounded(label, () => provider.getTransactionCount(relayer.address, 'latest'), 10000);
+      assert.equal(minedNonceAfter, minedNonceBefore, 'Observer CLI must not consume a mined relayer nonce');
+      const snapshot = observationSnapshot(observationPath, observationContext);
+      assert.equal(report.fromBlock, expectedFrom, 'Observer must resume from the retained checkpoint');
+      assert.equal(report.indexedEvents, expectedNewEvents, 'Observer must report only newly indexed settlement events');
+      assert.ok(report.indexedBlocks >= 0 && report.indexedBlocks <= 64 &&
+        report.nextBlock === report.fromBlock + report.indexedBlocks, 'Observer must respect the bounded block range');
+      assert.ok(report.checkpoint && report.confirmedHead !== null &&
+        report.checkpoint.number <= report.confirmedHead && report.nextBlock === report.checkpoint.number + 1,
+      'Observer checkpoint must remain within its captured confirmed head');
+      assert.ok(report.checkpoint.number >= Math.max(...expected.map(item => item.row.block_number!)),
+        'Observer checkpoint must cover every known settled receipt');
+      sameEvidence(snapshot.checkpoint, report.checkpoint, 'Observer checkpoint must survive process exit and store reopen');
+      assert.equal(snapshot.blocks.length, report.nextBlock, 'Observation store must retain every block from genesis');
+      if (retained) {
+        sameEvidence(snapshot.blocks.slice(0, retained.blocks.length), retained.blocks,
+          'Restart must retain all previously observed blocks');
+        sameEvidence(snapshot.events.slice(0, retained.events.length), retained.events,
+          'Restart must retain every original observed event and provenance field');
+        assert.ok(snapshot.checkpoint!.number >= retained.checkpoint!.number,
+          'Restarted observer checkpoint must not regress');
+      }
+      await verifyObservedSettlements(snapshot, expected);
+      return { pid, report, snapshot, minedNonceBefore, minedNonceAfter };
+    }
+    const eoaObservations = [{ payment, row: settled }, { payment: laterPayment, row: laterSettled }];
+    const initialObservation = await runObserver('initial settlement event observation', 2, 0, eoaObservations);
+
     phase = 'contract-wallet fixture deployment and approval';
     const fixture = compileTestWallet(); // Acceptance-only, never a production artifact.
     const walletFunding = parseUnits('100', 6), walletAmount = parseUnits('12.5', 6);
@@ -856,17 +1015,46 @@ export async function verifyNetwork() {
     console.log(JSON.stringify({ check: 'erc1271-revocation', failedBeforeBroadcast: true, journalEntries: 3,
       payerNonce: 1, relayerNonceUnchanged: true, reconciliationChecked: reconciliation.checked,
       reconciliationExceptions: reconciliation.exceptions.length, ...walletAgreement }));
+    const allObservations = [...eoaObservations, { payment: walletPayment, row: walletSettled }];
+    const resumedObservation = await runObserver('resumed settlement event observation', 1,
+      initialObservation.report.nextBlock, allObservations, initialObservation.snapshot);
+    const repeatedObservation = await runObserver('repeated settlement event observation', 0,
+      resumedObservation.report.nextBlock, allObservations, resumedObservation.snapshot);
+    sameEvidence(repeatedObservation.snapshot.events, resumedObservation.snapshot.events,
+      'Repeated observer must retain exactly the three existing settlement events');
+    console.log(JSON.stringify({ check: 'settlement-event-observer', chainId: CHAIN_ID, confirmations: 2,
+      startBlock: 0, maxBlocksPerPass: 64, fileBacked: true, financialDatabaseSeparate: true,
+      naturalExitCodes: [0, 0, 0], observerPids: [initialObservation.pid, resumedObservation.pid, repeatedObservation.pid],
+      passes: [initialObservation, resumedObservation, repeatedObservation].map(pass => ({
+        ...pass.report, persistedEvents: pass.snapshot.events.length,
+        minedRelayerNonceBefore: pass.minedNonceBefore, minedRelayerNonceAfter: pass.minedNonceAfter })),
+      settlements: repeatedObservation.snapshot.events.map(event => ({ paymentId: event.paymentId,
+        payer: event.payer, payee: event.payee, token: event.token, amount: event.amount, nonce: event.nonce,
+        transactionHash: event.transactionHash, transactionIndex: event.transactionIndex, logIndex: event.logIndex,
+        blockNumber: event.blockNumber, blockHash: event.blockHash })),
+      originalEoaEventsRetained: true, contractWalletEventObserved: true, repeatedEventsRetained: true,
+      receiptAndJournalProvenanceVerified: true, checkpointRetainedAfterClose: true,
+      financialProjectionUnchanged: true, parentTotalChangesUnchanged: true, minedRelayerNonceUnchanged: true }));
     console.log(JSON.stringify({ result: 'passed', elapsedMs: Date.now() - started,
       checks: ['four-validator-agreement', 'signed-settlement', 'one-validator-failure',
         'two-validator-quorum-loss', 'rpc-cli-repeated-crash', 'quorum-restoration', 'rpc-cli-inclusion-crash',
         'rpc-cli-finalization-crash', 'rpc-cli-crash-recovery',
         'post-quorum-settlement', 'validator-recovery',
-        'erc1271-quorum-loss', 'erc1271-settlement', 'erc1271-quorum-recovery', 'erc1271-revocation'] }));
+        'erc1271-quorum-loss', 'erc1271-settlement', 'erc1271-quorum-recovery', 'erc1271-revocation',
+        'settlement-event-observer'] }));
   } catch (error) {
     // Avoid dumping transaction arguments, generated keys, or wallet objects into CI logs.
     const reason = error instanceof AcceptanceFailure || error instanceof QuorumObservationError ? ' (' + error.message + ')' : '';
     throw new Error('Besu acceptance failed during ' + phase + reason + '; inspect the validator logs');
   } finally {
+    for (const handle of indexerHandles) {
+      try { await stopEventIndexer(handle); }
+      catch {
+        console.error('Cleanup could not confirm event observer termination; observation and financial databases retained');
+        process.exitCode = 1;
+        handle.child.unref(); handle.child.stdout?.destroy(); handle.child.stderr?.destroy();
+      }
+    }
     for (const handle of cliHandles) {
       try { await handle.kill(); }
       catch {
@@ -887,9 +1075,10 @@ export async function verifyNetwork() {
     }
     try { closeObserver(); }
     catch { console.error('Cleanup could not close the read-only ledger observer; ledger retained'); process.exitCode = 1; }
-    if (cliHandles.some(handle => !closedCliHandles.has(handle)) || !receiptProxyClosed) {
+    if (indexerHandles.some(handle => !handle.closed) ||
+      cliHandles.some(handle => !closedCliHandles.has(handle)) || !receiptProxyClosed) {
       // An unconfirmed autonomous writer must not regain quorum against the retained ledger.
-      console.error('Cleanup skipped validator restoration because CLI or receipt proxy closure is unconfirmed; ledger retained');
+      console.error('Cleanup skipped validator restoration because child or receipt proxy closure is unconfirmed; databases retained');
       process.exitCode = 1;
     } else {
       for (const validator of possiblyStopped) {

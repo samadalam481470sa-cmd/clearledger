@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -13,6 +12,8 @@ import { localChain } from '../scripts/local-chain.ts';
 import { EventObservationStore } from '../src/event-index-store.ts';
 import { domain, paymentTypes, type Payment } from '../src/payment.ts';
 import { Store } from '../src/store.ts';
+import { startEventIndexer as startIndexer, stopEventIndexer as stopChild,
+  type IndexerCliHandle as ChildHandle } from './fixtures/event-indexer-cli.ts';
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
 const workRoot = resolve(projectRoot, '../../work');
@@ -55,49 +56,6 @@ function compileBatchSettler() {
   const item = result.contracts?.['BatchSettler.sol']?.BatchSettler;
   if (!item?.abi || !item.evm?.bytecode?.object) throw new Error('Batch settlement test fixture is unavailable');
   return { abi: item.abi, bytecode: '0x' + item.evm.bytecode.object };
-}
-
-interface ChildHandle {
-  child: ChildProcess;
-  closed: boolean;
-  output: { stdout: string; stderr: string; overflow: boolean; spawnFailed: boolean };
-  exit: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
-}
-
-function startIndexer(env: Record<string, string | undefined>, register: (child: ChildHandle) => void): ChildHandle {
-  const child = spawn(process.execPath, ['--import', 'tsx', 'scripts/index-events.ts'], {
-    cwd: projectRoot,
-    // Pass only the one-pass indexer's configuration and ordinary runtime paths.
-    // Sentinel credentials prove this entry point does not require a signer/API.
-    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot ?? process.env.SYSTEMROOT,
-      TSX_DISABLE_CACHE: '1', RELAYER_PRIVATE_KEY: 'unused-indexer-signer-sentinel',
-      API_KEY: 'unused-indexer-api-sentinel', ...env },
-    stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
-  });
-  const output = { stdout: '', stderr: '', overflow: false, spawnFailed: false };
-  let handle!: ChildHandle;
-  const exit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(done => {
-    child.once('close', (code, signal) => { handle.closed = true; done({ code, signal }); });
-  });
-  handle = { child, closed: false, output, exit };
-  register(handle);
-  child.once('error', () => { output.spawnFailed = true; });
-  for (const [stream, field] of [[child.stdout!, 'stdout'], [child.stderr!, 'stderr']] as const) {
-    stream.setEncoding('utf8');
-    stream.on('data', (chunk: string) => {
-      if (output[field].length + chunk.length > 65536) output.overflow = true;
-      output[field] = (output[field] + chunk).slice(0, 65536);
-    });
-  }
-  return handle;
-}
-
-async function stopChild(handle: ChildHandle) {
-  if (!handle.closed && handle.child.exitCode === null && handle.child.signalCode === null) {
-    try { handle.child.kill('SIGKILL'); }
-    catch { if (!handle.closed) throw new Error('Indexer test child could not be terminated'); }
-  }
-  await within(handle.exit, 6000, 'Indexer child close');
 }
 
 test('the event indexer CLI retains same-transaction settlements across restart and refuses a replaced canonical checkpoint', {
