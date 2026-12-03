@@ -28,4 +28,13 @@
 .lookup-message:empty{padding:0}
 .lookup-message p+p{margin-top:8px}
 .lookup-message[role=alert]{color:#9b582e}
+.receipt-record-id{margin-top:18px;padding-bottom:12px;border-bottom:1px solid #edf1e7}
+.receipt-record-id label{display:block;font-size:10px;color:#687b5b;margin-bottom:7px}
+.receipt-record-id-controls{display:flex;gap:8px;align-items:stretch}
+.receipt-record-id input{flex:1;min-width:0;border:1px solid #ccd9c2;border-radius:6px;padding:10px;color:#294135;background:#fafcf8}
+.receipt-record-id button.secondary{padding:10px;font-size:10px;min-height:40px}
+.receipt-record-id p{font-size:10px;line-height:1.7;margin-top:8px;color:#687b5b}
+.receipt-record-id p[role=alert]{color:#9b582e}
+.receipt-record-id p:empty{margin-top:0}
+@media(max-width:480px){.receipt-record-id-controls{flex-wrap:wrap}.receipt-record-id input{flex-basis:100%}.receipt-record-id button{width:100%}}
 @media(max-width:760px){.lookup-form{display:grid;grid-template-columns:1fr 1fr;padding:0 16px 12px}.lookup-field{grid-column:1/-1}.lookup-note,.lookup-message{padding-left:16px;padding-right:16px}.lookup-form button{width:100%}}

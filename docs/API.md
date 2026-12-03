@@ -87,6 +87,12 @@ The dashboard generates the ID before submitting. Each demo POST has a 15-second
 
 Replay is limited to the running demo’s in-memory ledger. The dashboard holds the attempt in the open page and clears it when authentication is reset or the observed chain/router changes. A page reload clears its copy, and a demo restart starts a new ledger. [API replay evidence](../STATUS.md#demo-payment-replay-by-id).
 
+## Copy a stored receipt record ID
+
+A stored receipt exposes the full record ID in a labelled readonly field and an explicit **Copy record ID** button. It copies the canonical lowercase payer-address:payment-ID key exactly, including when the stored authorization cannot be displayed or chain metadata is unavailable. Paste that ID into **Find a payment by ID** for a new stored-record snapshot. Copying itself does not refresh history or submit a payment.
+
+The browser is asked to write only after a click. Unsupported/denied access uses fixed guidance to select the full field and copy manually. A five-second local wait frees the control if no result arrives and warns that the request may still finish; it cannot cancel an already requested native clipboard write. Closing/replacing the receipt suppresses obsolete feedback. Invalid stored IDs stay visible for review with automatic copying disabled. [Verification and limits](../STATUS.md#receipt-record-id-copying).
+
 ## Exact payment lookup
 
 The dashboard gives each explicit ID lookup a 15-second response deadline, including receipt of its JSON body. Expiry aborts the client request, keeps the entered ID and displays `Payment lookup timed out. Try this ID again.` The Find payment button becomes available for an explicit retry. A timed-out or cancelled response cannot later open an obsolete receipt. The server can still finish a read after the client stops waiting. [Lookup timeout verification](../STATUS.md#dashboard-payment-lookup-response-deadline).

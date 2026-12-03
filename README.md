@@ -80,7 +80,7 @@ npm run source:count -- --check
 
 Regular GitHub CI runs two independent native Node test shards with file concurrency one in each job. The existing `verify` status waits for both shards and fails unless their combined result is success; matrix fail-fast is disabled so a failure in either shard does not cancel the other. Each shard job retains the pinned toolchain, fresh install, vendored-source verification, typecheck, build and source-count checks. The local `npm test` command still runs the full suite serially. This partitions test files rather than imposing a per-test time limit or guaranteeing balanced runtimes.
 
-The results below belong to the stated source revisions. Documentation-only commits can follow those revisions. Malformed application request targets now return a fixed HTTP 400 before service operations, with existing guard precedence preserved. [Verification and limits](STATUS.md#malformed-http-request-targets).
+The results below belong to the stated source revisions. Documentation-only commits can follow those revisions. A new receipt record-ID copy control passed local controller/render verification and awaits publication CI. [Control and limits](STATUS.md#receipt-record-id-copying). Malformed application request targets now return a fixed HTTP 400 before service operations, with existing guard precedence preserved. [Verification and limits](STATUS.md#malformed-http-request-targets).
 
 | Verification | Reviewed source | Completed evidence |
 | --- | --- | --- |
@@ -97,13 +97,13 @@ Detailed regression results and earlier failures retain their original source re
 
 ## More than 100,000 source lines
 
-The [machine-readable count](docs/source-count.json) records **651,151 nonblank source lines**, including comments and tests.
+The [machine-readable count](docs/source-count.json) records **651,516 nonblank source lines**, including comments and tests.
 
 | Source area | Files | Nonblank lines |
 | --- | --- | --- |
-| ClearLedger application area | 161 | 28,239 |
+| ClearLedger application area | 163 | 28,604 |
 | Attributed Besu snapshot | 4,484 | 622,912 |
-| Combined | 4,645 | 651,151 |
+| Combined | 4,647 | 651,516 |
 
 Package installs, lockfiles, JSON, documentation, generated output and databases are excluded. Application-area counting includes the clearly attributed OpenZeppelin-derived signature-check adaptation. Application code is MIT-licensed. Besu and dependencies retain their own licenses, and the consensus implementation belongs to Besu. [Provenance and licenses](docs/PROVENANCE.md).
 

@@ -1,5 +1,7 @@
+import { useEffect, useId, useRef, useState } from 'react';
 import { formatAssetAmount, type AssetContext, type Overview, type PaymentRow } from './dashboard.ts';
 import { isPaymentLookupId, type PaymentLookupState } from './payment-lookup.ts';
+import { browserRecordIdWriter, initialRecordIdCopyState, RecordIdCopy } from './record-id-copy.ts';
 
 const short = (value?: string | null) => value ? value.slice(0, 8) + '…' + value.slice(-6) : 'Pending';
 const invalidAuthorization = 'Stored payment data is invalid; verify the original authorization';
@@ -73,7 +75,7 @@ export function PaymentReceiptSnapshot({ snapshot, overview, onClose }: {
   const payment = row.payment;
   const amount = payment ? formatAssetAmount(payment.amount, payment.token, overview) : null;
   const details = [
-    ['Record ID', row.id], ['Asset', payment?.token ?? 'Token unavailable'],
+    ['Asset', payment?.token ?? 'Token unavailable'],
     ['Payment ID', payment?.paymentId ?? 'Authorization unavailable'], ['Payer', payment?.payer ?? 'Route unavailable'],
     ['Payee', payment?.payee ?? 'Route unavailable'], ['Transaction', row.tx_hash ?? 'Not broadcast'],
     ['Block', String(row.block_number ?? 'Pending')], ['Authorization nonce', payment?.nonce ?? 'Authorization unavailable']
@@ -84,8 +86,43 @@ export function PaymentReceiptSnapshot({ snapshot, overview, onClose }: {
     <h2 id="receipt-title" className="exact-amount">{amount ? <>{amount.value} <small>{amount.unit}</small></> : 'Amount unavailable'}</h2>
     <span className={'status ' + row.status}><i/>{row.status}</span>
     {!payment && <p role="alert" className="error">{invalidAuthorization}</p>}
+    <ReceiptRecordId key={row.id + '\n' + capturedAt} id={row.id}/>
     <dl>{details.map(([label, value]) => <div key={label}><dt>{label}</dt><dd className="mono">{value}</dd></div>)}</dl>
     {row.error && <p className="error">{row.error}</p>}
     <p className="hint">Snapshot opened {new Date(capturedAt).toLocaleString()}. Status may change; find this ID again or refresh payment history and reopen to see the latest record. Reconcile checks recorded blocks against the chain.</p>
   </section></div>;
+}
+
+/** A fresh receipt target owns its feedback; replaced or closed receipts dispose it. */
+function ReceiptRecordId({ id }: { id: string }) {
+  const fieldId = useId(), helpId = fieldId + '-help', statusId = fieldId + '-status';
+  const [state, setState] = useState(() => initialRecordIdCopyState(id));
+  const controller = useRef<RecordIdCopy | null>(null);
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+      controller.current?.dispose(); controller.current = null;
+    };
+  }, []);
+  const valid = isPaymentLookupId(id);
+  function copy() {
+    if (!controller.current) controller.current = new RecordIdCopy(id, browserRecordIdWriter,
+      next => { if (active.current) setState(next); });
+    void controller.current.copy();
+  }
+  return <div className="receipt-record-id">
+    <label htmlFor={fieldId}>Record ID</label>
+    <div className="receipt-record-id-controls">
+      <input id={fieldId} className="mono" value={id} readOnly spellCheck={false} autoCapitalize="none" autoComplete="off"
+        aria-describedby={helpId + ' ' + statusId} onFocus={event => event.currentTarget.select()}/>
+      <button className="secondary" type="button" onClick={copy} disabled={!valid || state.phase === 'copying'}
+        aria-describedby={statusId}>{state.phase === 'copying' ? 'Copying…' : 'Copy record ID'}</button>
+    </div>
+    <p id={helpId}>{valid
+      ? 'Select the full ID and copy it manually if needed. Paste it into Find a payment by ID.'
+      : 'Verify this stored record ID before using exact lookup.'}</p>
+    <p id={statusId} role={state.phase === 'error' ? 'alert' : 'status'} aria-atomic="true">{state.message}</p>
+  </div>;
 }
