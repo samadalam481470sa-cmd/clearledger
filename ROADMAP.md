@@ -16,7 +16,7 @@ A conservative cumulative-gas check now retains unresolved reservations or flags
 
 Fresh payment and journal cursors reject unsupported insertion maxima with fixed HTTP 400 errors while previously issued cursors retain their captured range. This preserves the ledger and does not add arbitrary 64-bit or mixed-nonpositive insertion support. [Boundary verification](STATUS.md#exact-pagination-range-boundaries).
 
-The count is 651,516 nonblank source lines, comprising 28,604 application-area lines and 622,912 attributed Besu lines, including comments and tests. The application area includes the attributed signature-check adaptation. Historical measurements and earlier failures remain tied to their recorded revisions in [STATUS.md](STATUS.md) and [VALIDATION.md](docs/VALIDATION.md).
+The count is 651,738 nonblank source lines, comprising 28,826 application-area lines and 622,912 attributed Besu lines, including comments and tests. The application area includes the attributed signature-check adaptation. Historical measurements and earlier failures remain tied to their recorded revisions in [STATUS.md](STATUS.md) and [VALIDATION.md](docs/VALIDATION.md).
 
 Dashboard static serving now completes directory requests with fixed 404 responses and reads regular files before sending success headers. Native HTTP controls preserve asset bytes/security headers and verify zero payment/RPC calls; generic filesystem failures use a fixed 500 diagnostic. Completed regular and Besu CI remain recorded at their respective source revisions. [Verification and limits](STATUS.md#dashboard-static-file-responses).
 
@@ -39,6 +39,8 @@ The observer now has a native actual-CLI control over 140 confirmed block record
 Malformed request targets rejected by application URL parsing now receive a fixed HTTP 400 before service operations, while Host/Origin 403 precedence and valid routing remain. The prior outer fallback already completed these responses safely as 500. Native before/after verification, all nine new target cases, 15 existing shutdown/static checks and strict typecheck passed locally. Source `98556d5` passed all 1,655 regular CI tests and the 16-check Besu compatibility scenario. [Procedure and limits](STATUS.md#malformed-http-request-targets).
 
 Stored receipts now expose an explicit Copy record ID action and selectable full canonical key, including when authorization or overview data is unavailable. Fixed manual fallback, a bounded local clipboard wait and receipt-scoped feedback preserve the distinction between copying and reading/settling a payment. All 15 new controller/render cases, 33 related controls, strict typecheck and the 38-module frontend build passed locally. Source `fba0867` passed all 1,670 regular CI tests and the aggregate gate; no new Besu or actual-browser clipboard result is claimed. Actual browser behavior remains unverified. [Procedure and limits](STATUS.md#receipt-record-id-copying).
+
+The RPC CLI now validates and captures its four numeric settings before provider/network or financial filesystem activity, preserving numeric conversion semantics, defaults, positive-safe confirmations and port zero. All seven new controls, seven actual production CLI refusals and three existing CLI cases passed locally, along with strict typecheck, build and refreshed count. Publication CI is pending; other startup failures retain their existing scope. [Procedure and limits](STATUS.md#early-rpc-numeric-configuration-validation).
 
 ## Next increments
 

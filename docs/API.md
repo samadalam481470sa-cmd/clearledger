@@ -223,16 +223,22 @@ Set environment variables in the shell. The app does not automatically load `.en
 | --- | --- | --- |
 | `RPC_URL` | yes | Development-chain JSON-RPC endpoint |
 | `RPC_TIMEOUT_MS` | no | HTTP exchange timeout; integer 1–60000 ms, defaults to 5000 |
-| `CHAIN_ID` | yes | Expected chain ID; startup rejects mismatch |
+| `CHAIN_ID` | yes | Positive safe-integer expected chain ID; startup rejects mismatch |
 | `ROUTER_ADDRESS` | yes | Deployed SettlementRouter |
 | `RELAYER_PRIVATE_KEY` | yes | Development relayer with gas and SETTLER_ROLE |
 | `API_KEY` | yes | At least 32 characters; use high-entropy random bytes |
-| `CONFIRMATIONS` | no | Positive integer; defaults to 2 |
+| `CONFIRMATIONS` | no | Positive safe integer; defaults to 2 |
 | `ASSET_METADATA` | no | Strict JSON array of chain/token/symbol/decimals descriptors; display only |
 | `DB_PATH` | no | Regular local file; defaults to `data/clearledger.sqlite`, with RPC ownership and deployment-context checks |
-| `PORT` | no | Defaults to 4317 |
+| `PORT` | no | Integer 0..65535; zero requests an available port, defaults to 4317 |
 
 Run `npm start`. A custom DB path needs an existing parent directory. API tokens and keys must not appear in tracked files.
+
+### Numeric startup configuration
+
+The durable RPC CLI validates and captures CHAIN_ID, CONFIRMATIONS, PORT and RPC_TIMEOUT_MS before creating its provider, making RPC requests, creating data/ownership files or opening the financial Store. Invalid numeric settings receive fixed field diagnostics; no raw value is echoed. Defaults remain two confirmations, port 4317 and timeout 5000 ms. Port zero remains available for an ephemeral listener. Chain ID and financial confirmation count support positive safe integers; the observer's separate confirmation cap does not apply here.
+
+The server retains its existing Number conversion semantics for numerically valid forms. Valid numbers do not guarantee startup: deployment identity, signer/roles, keys, database ownership/context and occupied-port checks still apply, with their existing effects and cleanup. [Verification and limits](../STATUS.md#early-rpc-numeric-configuration-validation).
 
 ### RPC listener readiness
 

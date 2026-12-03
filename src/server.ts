@@ -10,6 +10,7 @@ import { parseAssetMetadata } from './assets.ts';
 import { bindDatabaseContext } from './database-context.ts';
 import { acquireDatabaseOwnership } from './database-ownership.ts';
 import { listenLoopback } from './listener.ts';
+import { rpcStartupNumbers } from './rpc-startup-config.ts';
 
 function required(name: string) {
   const value = process.env[name];
@@ -17,10 +18,9 @@ function required(name: string) {
   return value;
 }
 const assetMetadata = parseAssetMetadata(process.env.ASSET_METADATA);
-const provider = createRpcProvider(required('RPC_URL'), Number(process.env.RPC_TIMEOUT_MS ?? '5000'));
+const { chainId, confirmations, port, rpcTimeoutMs } = rpcStartupNumbers(process.env);
+const provider = createRpcProvider(required('RPC_URL'), rpcTimeoutMs);
 const network = await provider.getNetwork();
-const chainId = Number(required('CHAIN_ID'));
-if (!Number.isSafeInteger(chainId) || chainId < 1) throw new Error('Invalid chain ID');
 if (network.chainId !== BigInt(chainId)) throw new Error('Chain ID mismatch');
 const relayer = new Wallet(required('RELAYER_PRIVATE_KEY'), provider);
 const address = required('ROUTER_ADDRESS');
@@ -56,8 +56,7 @@ const store = (() => {
     throw error;
   }
 })();
-const service = new PaymentService(store, provider, relayer, router, chainId, address, Number(process.env.CONFIRMATIONS ?? '2'));
-const port = Number(process.env.PORT ?? '4317');
+const service = new PaymentService(store, provider, relayer, router, chainId, address, confirmations);
 const server = makeServer({ service, apiKey, port, mode: 'rpc', assetMetadata });
 try { await listenLoopback(server, port); }
 catch {
