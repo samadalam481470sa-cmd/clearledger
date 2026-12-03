@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { type DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ContractFactory, id, type ContractTransactionResponse } from 'ethers';
 import solc from 'solc';
 import { compile } from '../scripts/compile.ts';
 import { localChain } from '../scripts/local-chain.ts';
 import { EventObservationStore } from '../src/event-index-store.ts';
-import { domain, paymentTypes, type Payment } from '../src/payment.ts';
+import { digest, domain, paymentTypes, type Payment } from '../src/payment.ts';
 import { Store } from '../src/store.ts';
 import { startEventIndexer as startIndexer, stopEventIndexer as stopChild,
   type IndexerCliHandle as ChildHandle } from './fixtures/event-indexer-cli.ts';
@@ -204,6 +204,203 @@ test('the event indexer CLI retains same-transaction settlements across restart 
       sharedTransactionHash: true, distinctLogPositions: true, firstEmptyBlockCommitted: true,
       resumedFromBlock: 1, replayAddedEvents: 0, canonicalCheckpointReplacementDetected: true,
       retainedObservationEvents: 2, financialRecords: 0, financialProjectionUnchanged: true,
+      indexerNativeNonceUnchanged: true }));
+    completed = true;
+  } finally {
+    cleaning = true; const failures: unknown[] = [];
+    async function cleanup(action: () => unknown) { try { await action(); } catch (error) { failures.push(error); } }
+    for (const child of children) await cleanup(() => stopChild(child));
+    await cleanup(() => within(Promise.all(children.map(child => child.exit)), 6000, 'Every indexer child close'));
+    await cleanup(() => observed?.close()); await cleanup(() => financial?.close());
+    await cleanup(() => within<unknown>(startup ?? Promise.resolve(), 8000, 'Development-chain startup cleanup'));
+    await cleanup(() => within(chain?.close() ?? Promise.resolve(), 8000, 'Development-chain close'));
+    await cleanup(() => within(Promise.allSettled([...requests]), 8000, 'Direct request cleanup'));
+    if (directory && completed && failures.length === 0) await cleanup(() => {
+      assert.ok(children.every(child => child.closed), 'Observation files require every child to have closed');
+      const absolute = realpathSync(directory!);
+      assert.equal(dirname(absolute), realpathSync(workRoot));
+      assert.equal(dirname(resolve(directory!)), workRoot); assert.ok(basename(absolute).startsWith(scratchPrefix));
+      rmSync(absolute, { recursive: true, force: true });
+    });
+    if (failures.length) throw new AggregateError(failures, 'Event indexer native cleanup failed');
+  }
+});
+
+// The preload parks the real one-shot entry point immediately before native
+// append COMMIT. This models one process crash, not power loss or a chain reorg.
+test('the actual event indexer CLI rolls back an interrupted multi-event block and resumes its original checkpoint once', {
+  timeout: 180000
+}, async t => {
+  const children: ChildHandle[] = [], requests = new Set<Promise<unknown>>();
+  let chain: Awaited<ReturnType<typeof localChain>> | undefined;
+  let startup: Promise<Awaited<ReturnType<typeof localChain>> | undefined> | undefined;
+  let financial: Store | undefined, observed: EventObservationStore | undefined;
+  let directory: string | undefined, cleaning = false, completed = false;
+  function track<T>(pending: Promise<T>) {
+    requests.add(pending); void pending.finally(() => requests.delete(pending)).catch(() => {}); return pending;
+  }
+  function rpc<T>(pending: Promise<T>) { return within(track(pending), 10000, 'Direct development-chain request'); }
+  try {
+    compile(); const artifact = compileBatchSettler();
+    startup = localChain().then(async started => {
+      if (cleaning) { await started.close(); return undefined; }
+      chain = started; return started;
+    });
+    void startup.catch(() => {});
+    chain = await within(startup, 45000, 'Development-chain startup');
+    assert.ok(chain, 'The development chain must start before cleanup');
+    mkdirSync(workRoot, { recursive: true });
+    directory = mkdtempSync(join(workRoot, scratchPrefix));
+    const runtimeTemp = join(directory, 'runtime-tmp'); mkdirSync(runtimeTemp);
+    const observationPath = join(directory, 'observations.sqlite'), financialPath = join(directory, 'financial.sqlite');
+    financial = new Store(financialPath);
+    const routerAddress = await rpc(chain.router.getAddress()) as string;
+    const genesis = await rpc(chain.provider.getBlock(0)); assert.ok(genesis?.hash);
+    const context = { chainId: 31337, genesisHash: genesis.hash, router: routerAddress, startBlock: 0, confirmations: 2 };
+    const common = { RPC_URL: chain.provider._getConnection().url, CHAIN_ID: '31337', ROUTER_ADDRESS: routerAddress,
+      INDEXER_DB_PATH: observationPath, INDEX_FROM_BLOCK: '0', INDEX_CONFIRMATIONS: '2', INDEX_MAX_BLOCKS: '64',
+      RPC_TIMEOUT_MS: '5000', DB_PATH: financialPath, TEMP: runtimeTemp, TMP: runtimeTemp, TMPDIR: runtimeTemp };
+    function verifyOutput(handle: ChildHandle) {
+      assert.equal(handle.output.spawnFailed, false); assert.equal(handle.output.overflow, false);
+      for (const marker of ['unused-indexer-signer-sentinel', 'unused-indexer-api-sentinel'])
+        assert.ok(!(handle.output.stdout + handle.output.stderr).includes(marker), 'Indexer output exposed irrelevant credentials');
+    }
+    async function run(extra: Record<string, string> = {}) {
+      const handle = startIndexer({ ...common, ...extra }, child => children.push(child));
+      const exit = await within(handle.exit, 35000, 'One-pass event indexer');
+      assert.equal(exit.code, 0, 'The normal event indexer must exit zero');
+      assert.equal(exit.signal, null); assert.equal(handle.closed, true); verifyOutput(handle);
+      const lines = handle.output.stdout.trim().split(/\r?\n/);
+      assert.equal(lines.length, 1, 'Successful indexing must emit one public report');
+      const report = JSON.parse(lines[0]) as { result: string; fromBlock: number; nextBlock: number;
+        indexedBlocks: number; indexedEvents: number; confirmedHead: number; checkpoint: { number: number; hash: string } };
+      assert.equal(report.result, 'indexed'); return { handle, report };
+    }
+    const batch: any = await rpc(new ContractFactory(artifact.abi, artifact.bytecode, chain.admin).deploy());
+    await rpc(batch.waitForDeployment());
+    const grant = await rpc(chain.router.grantRole(await rpc(chain.router.SETTLER_ROLE()), await rpc(batch.getAddress()))) as ContractTransactionResponse;
+    await rpc(grant.wait());
+    const latest = await rpc(chain.provider.getBlock('latest')); assert.ok(latest);
+    const payerBalance = await rpc(chain.token.balanceOf(chain.payer.address)) as bigint;
+    const payeeBalance = await rpc(chain.token.balanceOf(chain.payee.address)) as bigint;
+    const payments: Payment[] = [
+      { paymentId: id('indexer-crash-batch-one'), payer: chain.payer.address, payee: chain.payee.address,
+        token: String(chain.token.target), amount: '1000000', nonce: '0', deadline: String(latest.timestamp + 3600) },
+      { paymentId: id('indexer-crash-batch-two'), payer: chain.payer.address, payee: chain.payee.address,
+        token: String(chain.token.target), amount: '2000000', nonce: '1', deadline: String(latest.timestamp + 3600) }
+    ];
+    const signingDomain = domain(31337, routerAddress);
+    const signatures = await Promise.all(payments.map(payment => chain!.payer.signTypedData(signingDomain, paymentTypes, payment)));
+    // This queued signed row is deliberate: observing its external settlement
+    // must neither reconcile it nor expose its private acceptance fields.
+    const accepted = financial.accept(payments[0], digest(payments[0], signingDomain), signatures[0]);
+    const financialBefore = databaseSnapshot(financial.db);
+    const financialChanges = financial.db.prepare('SELECT total_changes() AS n').get()!.n;
+    const tx = await rpc(batch.connect(chain.relayer).settleBatch(routerAddress, payments, signatures)) as ContractTransactionResponse;
+    const receipt = await rpc(tx.wait()); assert.ok(receipt?.status === 1);
+    const topic = chain.router.interface.getEvent('PaymentSettled').topicHash as string;
+    const logs = receipt.logs.filter((log: { address: string; topics: readonly string[] }) =>
+      log.address.toLowerCase() === routerAddress.toLowerCase() && log.topics[0] === topic);
+    assert.equal(logs.length, 2); assert.ok(receipt.blockNumber > 0 && receipt.blockNumber <= 64);
+    await rpc(chain.provider.send('evm_mine', []));
+    const nativeNonces = await Promise.all([chain.admin, chain.relayer, chain.payer].map(wallet =>
+      rpc(chain!.provider.getTransactionCount(wallet.address, 'latest'))));
+    async function verifyChainState() {
+      assert.equal(await rpc(chain!.token.balanceOf(chain!.payer.address)), payerBalance - 3000000n);
+      assert.equal(await rpc(chain!.token.balanceOf(chain!.payee.address)), payeeBalance + 3000000n);
+      assert.equal(await rpc(chain!.router.nonces(chain!.payer.address)), 2n);
+      assert.deepEqual(await Promise.all([chain!.admin, chain!.relayer, chain!.payer].map(wallet =>
+        rpc(chain!.provider.getTransactionCount(wallet.address, 'latest')))), nativeNonces,
+      'Observer lifetimes must consume no additional mined native nonce');
+    }
+    await verifyChainState();
+    const seeded = await run({ INDEX_MAX_BLOCKS: String(receipt.blockNumber) });
+    assert.equal(seeded.report.fromBlock, 0); assert.equal(seeded.report.indexedEvents, 0);
+    assert.equal(seeded.report.nextBlock, receipt.blockNumber);
+    assert.equal(seeded.report.checkpoint.number, receipt.blockNumber - 1);
+    function captureCommitted() {
+      const reader = new DatabaseSync(observationPath, { readOnly: true });
+      try {
+        reader.exec('BEGIN');
+        const checkpoint = reader.prepare('SELECT number,hash FROM observation_checkpoint WHERE singleton=1').get()!;
+        const result = { snapshot: databaseSnapshot(reader), checkpoint: { number: checkpoint.number, hash: checkpoint.hash },
+          blocks: reader.prepare('SELECT COUNT(*) AS n FROM observed_blocks').get()!.n,
+          events: reader.prepare('SELECT COUNT(*) AS n FROM observed_events').get()!.n,
+          targetBlocks: reader.prepare('SELECT COUNT(*) AS n FROM observed_blocks WHERE number=?').get(receipt!.blockNumber)!.n,
+          targetEvents: reader.prepare('SELECT COUNT(*) AS n FROM observed_events WHERE block_number=?').get(receipt!.blockNumber)!.n };
+        reader.exec('COMMIT'); return result;
+      } catch (error) { if (reader.isTransaction) reader.exec('ROLLBACK'); throw error; }
+      finally { reader.close(); }
+    }
+    const before = captureCommitted();
+    assert.deepEqual(before.checkpoint, seeded.report.checkpoint);
+    assert.equal(before.blocks, receipt.blockNumber); assert.equal(before.events, 0);
+    assert.equal(before.targetBlocks, 0); assert.equal(before.targetEvents, 0);
+    writeFileSync(join(directory, 'observation-gate-target.json'),
+      JSON.stringify({ number: receipt.blockNumber, hash: receipt.blockHash.toLowerCase() }), { flag: 'wx', mode: 0o600 });
+    const preload = pathToFileURL(fileURLToPath(new URL('./fixtures/observation-commit-gate.js', import.meta.url))).href;
+    const interrupted = startIndexer(common, child => children.push(child), preload);
+    const checkpointPath = join(directory, 'observation-gate-checkpoint.json');
+    const deadline = performance.now() + 20000;
+    while (!existsSync(checkpointPath)) {
+      if (t.signal.aborted || interrupted.closed || interrupted.child.exitCode !== null || interrupted.child.signalCode !== null ||
+        performance.now() >= deadline) throw new Error('Actual observer CLI did not reach its pre-COMMIT boundary');
+      await new Promise(done => setTimeout(done, 25));
+    }
+    const markerStat = lstatSync(checkpointPath);
+    assert.ok(markerStat.isFile() && !markerStat.isSymbolicLink() && markerStat.size < 16384);
+    const witness = JSON.parse(readFileSync(checkpointPath, 'utf8'));
+    const expectedEvents = payments.map((payment, index) => ({ blockNumber: receipt!.blockNumber,
+      blockHash: receipt!.blockHash.toLowerCase(), transactionHash: receipt!.hash.toLowerCase(),
+      transactionIndex: receipt!.index, logIndex: logs[index].index, paymentId: payment.paymentId,
+      payer: payment.payer.toLowerCase(), payee: payment.payee.toLowerCase(), token: payment.token.toLowerCase(),
+      amount: payment.amount, nonce: payment.nonce }));
+    const parentBlock = await rpc(chain.provider.getBlock(receipt.blockNumber - 1)); assert.ok(parentBlock?.hash);
+    assert.deepEqual(witness, { pid: interrupted.child.pid, boundary: 'before-observation-commit', transactionOpen: true,
+      checkpoint: { number: receipt.blockNumber, hash: receipt.blockHash.toLowerCase() },
+      block: { number: receipt.blockNumber, hash: receipt.blockHash.toLowerCase(), parentHash: parentBlock.hash.toLowerCase(), eventCount: 2 },
+      counts: { blocks: receipt.blockNumber + 1, events: 2, targetEvents: 2 }, events: expectedEvents });
+    assert.equal(interrupted.closed, false); verifyOutput(interrupted);
+    assert.equal(interrupted.output.stdout, '', 'A parked append must not report success before COMMIT');
+    assert.deepEqual(captureCommitted(), before, 'A fresh committed reader must see no partial block/events/checkpoint');
+    assert.ok(databaseSnapshot(financial.db) === financialBefore, 'The parked actual CLI must preserve all private financial rows and schema');
+    await verifyChainState();
+    // This is the injected fault; stopChild in finally remains cleanup only.
+    assert.equal(interrupted.child.kill('SIGKILL'), true);
+    const faultExit = await within(interrupted.exit, 6000, 'Faulted actual observer close');
+    assert.equal(faultExit.signal, 'SIGKILL'); assert.equal(interrupted.closed, true); verifyOutput(interrupted);
+    assert.deepEqual(captureCommitted(), before, 'A new read-only reopen must prove exact rollback before normal restart');
+    const recovered = await run();
+    assert.ok(recovered.handle.child.pid !== interrupted.child.pid, 'Recovery must use a new actual CLI process');
+    assert.equal(recovered.report.fromBlock, receipt.blockNumber); assert.equal(recovered.report.indexedBlocks, 1);
+    assert.equal(recovered.report.indexedEvents, 2); assert.equal(recovered.report.nextBlock, receipt.blockNumber + 1);
+    assert.deepEqual(recovered.report.checkpoint, { number: receipt.blockNumber, hash: receipt.blockHash.toLowerCase() });
+    observed = new EventObservationStore(observationPath, context);
+    const events = observed.eventsForBlock(receipt.blockNumber);
+    assert.deepEqual(events, expectedEvents.map((event, index) => ({ ...event,
+      topics: logs[index].topics.map((item: string) => item.toLowerCase()), data: logs[index].data.toLowerCase() })));
+    assert.equal(new Set(events.map(event => event.transactionHash)).size, 1);
+    assert.equal(new Set(events.map(event => event.logIndex)).size, 2);
+    assert.equal(observed.db.prepare('SELECT COUNT(*) AS n FROM observed_events').get()!.n, 2);
+    const retained = databaseSnapshot(observed.db); observed.close(); observed = undefined;
+    const repeated = await run();
+    assert.equal(repeated.report.indexedBlocks, 0); assert.equal(repeated.report.indexedEvents, 0);
+    assert.equal(repeated.report.fromBlock, receipt.blockNumber + 1);
+    assert.deepEqual(repeated.report.checkpoint, recovered.report.checkpoint);
+    assert.ok(captureCommitted().snapshot === retained, 'A caught-up normal restart must retain the full recovered projection');
+    assert.equal(new Set(children.map(child => child.child.pid)).size, 4);
+    assert.ok(children.every(child => child.closed), 'All four actual CLI lifetimes must close before completion');
+    assert.ok(databaseSnapshot(financial.db) === financialBefore, 'Indexing must not reconcile or alter the nonempty private financial ledger');
+    assert.equal(financial.db.prepare('SELECT total_changes() AS n').get()!.n, financialChanges);
+    assert.equal(financial.get(accepted.row.id)!.status, 'queued');
+    assert.equal(financial.list().length, 1); assert.equal(financial.journals().length, 0); assert.equal(financial.events().length, 1);
+    await verifyChainState();
+    t.diagnostic(JSON.stringify({ boundary: 'before-observation-commit', actualCliLifetimes: children.length,
+      forcedCrashCount: 1, faultExitSignal: faultExit.signal, writerOpenTransaction: true,
+      writerTargetEvents: 2, committedReaderTargetBlocks: 0, committedReaderTargetEvents: 0,
+      exactRollbackBeforeNormalRestart: true, resumedFromOriginalNextBlock: true,
+      recoveredEvents: 2, repeatedAddedEvents: 0, sharedTransactionHash: true, distinctLogPositions: true,
+      retainedFinancialQueuedRecords: 1, financialProjectionUnchanged: true, parentTotalChangesUnchanged: true,
       indexerNativeNonceUnchanged: true }));
     completed = true;
   } finally {

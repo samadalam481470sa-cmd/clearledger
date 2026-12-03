@@ -16,15 +16,16 @@ export interface IndexerCliHandle {
   exit: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
 }
 
-/** Launch the actual one-pass entry point; callers own every registered child. */
+/** Launch the actual one-pass entry point; optional preload is test instrumentation only. */
 export function startEventIndexer(env: Record<string, string | undefined>,
-  register: (handle: IndexerCliHandle) => void): IndexerCliHandle {
+  register: (handle: IndexerCliHandle) => void, preload?: string): IndexerCliHandle {
   const selected: Record<string, string> = {};
   for (const name of settings) {
     const value = env[name];
     if (value !== undefined) selected[name] = value;
   }
-  const child = spawn(process.execPath, ['--import', 'tsx', 'scripts/index-events.ts'], {
+  const imports = preload === undefined ? [] : ['--import', preload];
+  const child = spawn(process.execPath, ['--import', 'tsx', ...imports, 'scripts/index-events.ts'], {
     cwd: projectRoot,
     // Only ordinary runtime paths are inherited. These fixed invalid sentinels
     // demonstrate that indexing does not require actual signer/API credentials.
