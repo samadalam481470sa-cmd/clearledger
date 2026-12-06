@@ -2,14 +2,14 @@
   "method": "Physical and nonblank source lines, including source comments and tests. Excludes dependency installs, lockfiles, JSON, docs, binaries, build output, generated files and databases.",
   "original": {
     "files": 165,
-    "physicalLines": 30116,
-    "nonblankLines": 28826
+    "physicalLines": 30363,
+    "nonblankLines": 29072
   },
   "upstream": {
     "files": 4484,
     "physicalLines": 714385,
     "nonblankLines": 622912
   },
-  "totalNonblankSourceLines": 651738,
+  "totalNonblankSourceLines": 651984,
   "upstreamProject": "Besu 26.10.1; not original ClearLedger code"
 }

@@ -72,6 +72,12 @@ A separate native development-EVM control now interrupts the actual one-shot CLI
 
 The preload has no production switch, uses only fixed task-owned sibling files and emits an explicit public witness. Parent chain/provider survival, physical WAL flush/power loss, arbitrary timing and an observer crash on Besu remain outside this native control.
 
+## Actual CLI duplicate-log refusal control
+
+A separate native development-EVM control returns HTTP 200 with one genuine settlement log duplicated in a two-event block. A parent formatting probe proves ethers preserves the duplicate, and the actual first CLI separately receives the poisoned reply. It exits with the fixed invalid-evidence diagnostic after retaining only the clean block prefix, without a target block/event commit. A healed actual CLI resumes at the exact rejected height and commits both same-transaction observations once; a caught-up third invocation makes no log query and adds no blocks/events or logical observation changes. Fresh read-only financial snapshots, the parent write count and mined native nonces remain unchanged.
+
+All four actual CLI/EVM cases passed locally on Windows/Node 24.22.1 with strict TypeScript; the new three-lifetime case took 6,597.2466 ms. Publication CI is pending. This exercises the existing distinct-log-position guard and per-block persistence boundary, separately from transport outages and forced process termination. Coherent omissions or fabricated but self-consistent chain evidence remain outside the control, and no production behavior change is claimed. [Evidence and limits](../STATUS.md#actual-observer-cli-duplicate-log-refusal).
+
 ## Bounded history and log-query outage control
 
 A separate actual-CLI development-EVM control now covers a stationary confirmed range [0,140), with two genuine two-payment batches at blocks 63 and 100. The first pass stops at the configured maximum of 64 blocks. A later HTTP 503 on the log query at 100 must retain the successfully committed prefix through 99 while leaving the failed block uncommitted. After explicit healing, the CLI resumes from 100, records the remaining history/events once and preserves all four observations on a caught-up repeat. A nonempty signed financial row remains queued unchanged.

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -10,7 +11,9 @@ import solc from 'solc';
 import { compile } from '../scripts/compile.ts';
 import { localChain } from '../scripts/local-chain.ts';
 import { EventObservationStore } from '../src/event-index-store.ts';
+import { bindDatabaseContext } from '../src/database-context.ts';
 import { digest, domain, paymentTypes, type Payment } from '../src/payment.ts';
+import { createRpcProvider } from '../src/rpc.ts';
 import { Store } from '../src/store.ts';
 import { startEventIndexer as startIndexer, stopEventIndexer as stopChild,
   type IndexerCliHandle as ChildHandle } from './fixtures/event-indexer-cli.ts';
@@ -672,5 +675,249 @@ test('the actual event indexer CLI retains a bounded historical prefix through a
       rmSync(absolute, { recursive: true, force: true });
     });
     if (failures.length) throw new AggregateError(failures, 'Historical event indexer native cleanup failed');
+  }
+});
+
+test('the actual event indexer CLI refuses duplicate HTTP log evidence before its block commit and resumes once after healing', {
+  timeout: 180000
+}, async t => {
+  const children: ChildHandle[] = [], requests = new Set<Promise<unknown>>();
+  let chain: Awaited<ReturnType<typeof localChain>> | undefined;
+  let startup: Promise<Awaited<ReturnType<typeof localChain>> | undefined> | undefined;
+  let financial: Store | undefined, relay: Server | undefined;
+  let formatted: ReturnType<typeof createRpcProvider> | undefined;
+  let directory: string | undefined, cleaning = false, completed = false, fixtureFailed = false;
+  const calls: { method: string; params?: unknown[] }[] = [];
+  const canary = 'PRIVATE_DUPLICATE_LOG_FIXTURE_CANARY';
+  let poison = true, alteredReplies = 0;
+  const poisonedStatuses: number[] = [];
+  function track<T>(pending: Promise<T>) {
+    requests.add(pending); void pending.finally(() => requests.delete(pending)).catch(() => {}); return pending;
+  }
+  function rpc<T>(pending: Promise<T>) { return within(track(pending), 10000, 'Duplicate-evidence development-chain request'); }
+  try {
+    compile(); const artifact = compileBatchSettler();
+    startup = localChain().then(async started => {
+      if (cleaning) { await started.close(); return undefined; }
+      chain = started; return started;
+    });
+    void startup.catch(() => {});
+    chain = await within(startup, 45000, 'Duplicate-evidence development-chain startup');
+    assert.ok(chain, 'The duplicate-evidence chain must start before cleanup');
+    mkdirSync(workRoot, { recursive: true }); directory = mkdtempSync(join(workRoot, scratchPrefix));
+    const runtimeTemp = join(directory, 'runtime-tmp'); mkdirSync(runtimeTemp);
+    const observationPath = join(directory, 'observations.sqlite'), financialPath = join(directory, 'financial.sqlite');
+    const routerAddress = await rpc(chain.router.getAddress()) as string;
+    const genesis = await rpc(chain.provider.getBlock(0)); assert.ok(genesis?.hash);
+    const batch: any = await rpc(new ContractFactory(artifact.abi, artifact.bytecode, chain.admin).deploy());
+    await rpc(batch.waitForDeployment());
+    const grant = await rpc(chain.router.grantRole(await rpc(chain.router.SETTLER_ROLE()), await rpc(batch.getAddress()))) as ContractTransactionResponse;
+    await rpc(grant.wait());
+    const latest = await rpc(chain.provider.getBlock('latest')); assert.ok(latest);
+    const signingDomain = domain(31337, routerAddress);
+    const payments: Payment[] = [1, 2].map((amount, index) => ({
+      paymentId: id('indexer-duplicate-evidence-' + index), payer: chain!.payer.address, payee: chain!.payee.address,
+      token: String(chain!.token.target), amount: String(amount * 1000000), nonce: String(index),
+      deadline: String(latest.timestamp + 3600)
+    }));
+    const signatures = await Promise.all(payments.map(payment =>
+      chain!.payer.signTypedData(signingDomain, paymentTypes, payment)));
+    financial = new Store(financialPath);
+    bindDatabaseContext(financial.db, { chainId: 31337, genesisHash: genesis.hash,
+      router: routerAddress, relayer: chain.relayer.address });
+    const accepted = financial.accept(payments[0], digest(payments[0], signingDomain), signatures[0]);
+    assert.equal(accepted.row.status, 'queued'); assert.equal(financial.events().length, 1);
+    function financialSnapshot() {
+      const reader = new DatabaseSync(financialPath, { readOnly: true });
+      try { reader.exec('BEGIN'); const result = databaseSnapshot(reader); reader.exec('COMMIT'); return result; }
+      catch (error) { if (reader.isTransaction) reader.exec('ROLLBACK'); throw error; }
+      finally { reader.close(); }
+    }
+    const financialBefore = financialSnapshot();
+    const financialChanges = financial.db.prepare('SELECT total_changes() AS n').get()!.n;
+    const payerBalance = await rpc(chain.token.balanceOf(chain.payer.address)) as bigint;
+    const payeeBalance = await rpc(chain.token.balanceOf(chain.payee.address)) as bigint;
+    const tx = await rpc(batch.connect(chain.relayer).settleBatch(routerAddress, payments, signatures)) as ContractTransactionResponse;
+    const receipt = await rpc(tx.wait()); assert.ok(receipt?.status === 1);
+    const target = receipt.blockNumber, topic = chain.router.interface.getEvent('PaymentSettled').topicHash as string;
+    const logs = receipt.logs.filter((log: { address: string; topics: readonly string[] }) =>
+      log.address.toLowerCase() === routerAddress.toLowerCase() && log.topics[0] === topic);
+    assert.equal(logs.length, 2); assert.ok(target > 0 && target < 64);
+    assert.equal(new Set(logs.map(log => log.index)).size, 2);
+    await rpc(chain.provider.send('evm_mine', []));
+    assert.equal(await rpc(chain.provider.getBlockNumber()), target + 1);
+    const nativeNonces = await Promise.all([chain.admin, chain.relayer, chain.payer].map(wallet =>
+      rpc(chain!.provider.getTransactionCount(wallet.address, 'latest'))));
+    const upstream = chain.provider._getConnection().url, targetQuantity = '0x' + target.toString(16);
+    relay = createServer((req, res) => {
+      const operation = (async () => {
+        try {
+          const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(chunk);
+          const body = Buffer.concat(chunks).toString('utf8'), payload = JSON.parse(body);
+          const entries: { id: unknown; method: string; params?: any[] }[] = Array.isArray(payload) ? payload : [payload];
+          calls.push(...entries);
+          const response = await fetch(upstream, { method: 'POST', body,
+            headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(5000) });
+          assert.equal(response.status, 200, 'The duplicate fixture needs a genuine HTTP 200 reply');
+          const value = await response.json() as any, replies = Array.isArray(value) ? value : [value];
+          for (const reply of replies) {
+            const call = entries.find(entry => entry.id === reply.id && entry.method === 'eth_getLogs');
+            const filter = call?.params?.[0];
+            if (!poison || filter?.fromBlock !== targetQuantity || filter.toBlock !== targetQuantity) continue;
+            assert.equal(String(filter.address).toLowerCase(), routerAddress.toLowerCase());
+            assert.deepEqual(filter.topics, [topic.toLowerCase()]);
+            assert.ok(Array.isArray(reply.result) && reply.result.length === 2,
+              'The poisoned response must start with exactly two genuine settlements');
+            assert.deepEqual(reply.result.map((log: { logIndex: string }) => Number(BigInt(log.logIndex))), logs.map(log => log.index));
+            // Keep every genuine event byte and position. The unknown marker is
+            // discarded by formatting and must never appear in CLI diagnostics.
+            reply.result.push({ ...reply.result[0], fixtureCanary: canary });
+            alteredReplies++; poisonedStatuses.push(response.status);
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value));
+        } catch {
+          if (!cleaning) fixtureFailed = true;
+          if (!res.destroyed) { res.writeHead(502); res.end('Duplicate log fixture failed'); }
+        }
+      })();
+      track(operation);
+    });
+    const listening = new Promise<void>((done, fail) => {
+      relay!.once('error', fail); relay!.listen(0, '127.0.0.1', done);
+    });
+    await within(listening, 8000, 'Duplicate-evidence relay readiness');
+    const relayUrl = 'http://127.0.0.1:' + (relay.address() as { port: number }).port;
+    formatted = createRpcProvider(relayUrl, 5000);
+    const formattedLogs = await rpc(formatted.getLogs({ address: routerAddress, topics: [topic], fromBlock: target, toBlock: target }));
+    assert.equal(formattedLogs.length, 3, 'The duplicate must survive ethers formatting instead of being silently deduplicated');
+    assert.deepEqual(formattedLogs.map(log => log.index), [logs[0].index, logs[1].index, logs[0].index]);
+    assert.deepEqual(formattedLogs.map(log => log.data), [logs[0].data, logs[1].data, logs[0].data]);
+    formatted.destroy(); formatted = undefined;
+    assert.equal(alteredReplies, 1); assert.equal(fixtureFailed, false);
+    const common = { RPC_URL: relayUrl, CHAIN_ID: '31337', ROUTER_ADDRESS: routerAddress,
+      INDEXER_DB_PATH: observationPath, INDEX_FROM_BLOCK: '0', INDEX_CONFIRMATIONS: '2', INDEX_MAX_BLOCKS: '64',
+      RPC_TIMEOUT_MS: '5000', DB_PATH: financialPath, TEMP: runtimeTemp, TMP: runtimeTemp, TMPDIR: runtimeTemp };
+    async function run(expectedCode = 0) {
+      const handle = startIndexer(common, child => children.push(child));
+      const exit = await within(handle.exit, 35000, 'Duplicate-evidence one-pass event indexer');
+      assert.equal(exit.code, expectedCode); assert.equal(exit.signal, null); assert.equal(handle.closed, true);
+      assert.equal(handle.output.spawnFailed, false); assert.equal(handle.output.overflow, false);
+      for (const marker of [canary, relayUrl, 'Duplicate log fixture failed',
+        'unused-indexer-signer-sentinel', 'unused-indexer-api-sentinel'])
+        assert.ok(!(handle.output.stdout + handle.output.stderr).includes(marker),
+          'Duplicate-evidence CLI diagnostics must omit private configuration and raw upstream fields');
+      assert.equal(fixtureFailed, false, 'The relay must not substitute a fixture failure for the duplicate evidence');
+      return handle;
+    }
+    function queriedHeights(from: number) {
+      return calls.slice(from).filter(call => call.method === 'eth_getLogs').map(call => {
+        const filter = call.params?.[0] as { fromBlock: string; toBlock: string; address: string; topics: string[] };
+        assert.ok(filter && /^0x[0-9a-f]+$/.test(filter.fromBlock));
+        assert.equal(filter.toBlock, filter.fromBlock); assert.equal(filter.address.toLowerCase(), routerAddress.toLowerCase());
+        assert.deepEqual(filter.topics, [topic.toLowerCase()]); return Number(BigInt(filter.fromBlock));
+      });
+    }
+    function captureCommitted() {
+      const reader = new DatabaseSync(observationPath, { readOnly: true });
+      try {
+        reader.exec('BEGIN'); const checkpoint = reader.prepare('SELECT number,hash FROM observation_checkpoint WHERE singleton=1').get()!;
+        const result = { snapshot: databaseSnapshot(reader), checkpoint: { number: checkpoint.number, hash: checkpoint.hash },
+          blocks: reader.prepare('SELECT number,hash,parent_hash,event_count FROM observed_blocks ORDER BY number').all(),
+          events: reader.prepare('SELECT * FROM observed_events ORDER BY block_number,log_index').all(),
+          context: reader.prepare('SELECT * FROM observation_context').all() };
+        reader.exec('COMMIT'); return result;
+      } catch (error) { if (reader.isTransaction) reader.exec('ROLLBACK'); throw error; }
+      finally { reader.close(); }
+    }
+    async function verifyIndependentState() {
+      assert.ok(financialSnapshot() === financialBefore, 'Observation must retain every private financial row, context and schema');
+      assert.equal(financial!.db.prepare('SELECT total_changes() AS n').get()!.n, financialChanges);
+      assert.equal(financial!.get(accepted.row.id)!.status, 'queued');
+      assert.equal(financial!.list().length, 1); assert.equal(financial!.journals().length, 0); assert.equal(financial!.events().length, 1);
+      assert.equal(await rpc(chain!.provider.getBlockNumber()), target + 1);
+      assert.equal(await rpc(chain!.token.balanceOf(chain!.payer.address)), payerBalance - 3000000n);
+      assert.equal(await rpc(chain!.token.balanceOf(chain!.payee.address)), payeeBalance + 3000000n);
+      assert.equal(await rpc(chain!.router.nonces(chain!.payer.address)), 2n);
+      assert.deepEqual(await Promise.all([chain!.admin, chain!.relayer, chain!.payer].map(wallet =>
+        rpc(chain!.provider.getTransactionCount(wallet.address, 'latest')))), nativeNonces,
+      'Observation must consume no additional mined native nonce');
+    }
+    const failedStart = calls.length, failed = await run(1);
+    assert.ok(failed.output.stdout.length === 0, 'A refused pass must not report overall success');
+    assert.deepEqual(failed.output.stderr.split(/\r?\n/).filter(line => line.startsWith('Event indexing stopped:')),
+      ['Event indexing stopped: invalid settlement or canonical block evidence']);
+    assert.equal(alteredReplies, 2); assert.deepEqual(poisonedStatuses, [200, 200]);
+    assert.deepEqual(queriedHeights(failedStart), Array.from({ length: target + 1 }, (_, index) => index));
+    const held = captureCommitted(), previous = await rpc(chain.provider.getBlock(target - 1)); assert.ok(previous?.hash);
+    assert.equal(held.blocks.length, target); assert.equal(held.events.length, 0);
+    assert.deepEqual(held.blocks.map(block => block.number), Array.from({ length: target }, (_, index) => index));
+    assert.ok(held.blocks.every(block => block.event_count === 0));
+    assert.equal(held.blocks.some(block => block.number === target), false);
+    assert.deepEqual(held.checkpoint, { number: target - 1, hash: previous.hash.toLowerCase() });
+    await verifyIndependentState();
+    poison = false;
+    function report(handle: ChildHandle) {
+      const lines = handle.output.stdout.trim().split(/\r?\n/); assert.equal(lines.length, 1);
+      const value = JSON.parse(lines[0]) as { result: string; fromBlock: number; nextBlock: number;
+        indexedBlocks: number; indexedEvents: number; confirmedHead: number; checkpoint: { number: number; hash: string } };
+      assert.equal(value.result, 'indexed'); assert.equal(value.confirmedHead, target); return value;
+    }
+    const recoveryStart = calls.length, recovered = report(await run());
+    assert.equal(recovered.fromBlock, target); assert.equal(recovered.nextBlock, target + 1);
+    assert.equal(recovered.indexedBlocks, 1); assert.equal(recovered.indexedEvents, 2);
+    assert.deepEqual(recovered.checkpoint, { number: target, hash: receipt.blockHash.toLowerCase() });
+    assert.deepEqual(queriedHeights(recoveryStart), [target]); assert.equal(alteredReplies, 2);
+    const retained = captureCommitted();
+    assert.equal(retained.blocks.length, target + 1); assert.equal(retained.events.length, 2);
+    assert.deepEqual(retained.checkpoint, recovered.checkpoint);
+    assert.equal(retained.blocks[target].hash, receipt.blockHash.toLowerCase());
+    assert.equal(retained.blocks[target].event_count, 2);
+    assert.deepEqual(retained.blocks.slice(0, target), held.blocks); assert.deepEqual(retained.context, held.context);
+    const expectedEvents = logs.map((log, index) => ({ block_number: target, block_hash: receipt.blockHash.toLowerCase(),
+      transaction_hash: receipt.hash.toLowerCase(), transaction_index: receipt.index, log_index: log.index,
+      payment_id: payments[index].paymentId, payer: payments[index].payer.toLowerCase(), payee: payments[index].payee.toLowerCase(),
+      token: payments[index].token.toLowerCase(), amount: payments[index].amount, nonce: payments[index].nonce,
+      topics: log.topics.map(item => item.toLowerCase()), data: log.data.toLowerCase() }));
+    assert.deepEqual(retained.events.map(event => ({ ...event, topics: JSON.parse(String(event.topics)) })), expectedEvents);
+    assert.equal(new Set(retained.events.map(event => event.transaction_hash)).size, 1);
+    assert.equal(new Set(retained.events.map(event => event.log_index)).size, 2);
+    await verifyIndependentState();
+    const repeatStart = calls.length, repeated = report(await run());
+    assert.equal(repeated.fromBlock, target + 1); assert.equal(repeated.nextBlock, target + 1);
+    assert.equal(repeated.indexedBlocks, 0); assert.equal(repeated.indexedEvents, 0);
+    assert.deepEqual(repeated.checkpoint, recovered.checkpoint); assert.deepEqual(queriedHeights(repeatStart), []);
+    assert.ok(captureCommitted().snapshot === retained.snapshot, 'A caught-up repeat must retain the exact logical observation projection');
+    assert.equal(new Set(children.map(child => child.child.pid)).size, 3);
+    assert.ok(children.every(child => child.closed));
+    assert.equal(calls.some(call => call.method === 'eth_sendRawTransaction' || call.method === 'eth_sendTransaction'), false);
+    await verifyIndependentState();
+    t.diagnostic(JSON.stringify({ actualCliLifetimes: children.length, genuineSettlements: 2,
+      targetBlock: target, rawPoisonedHttpStatuses: poisonedStatuses, alteredReplies, formattedDuplicateLogs: formattedLogs.length,
+      refusedCheckpoint: target - 1, retainedPrefixBlocks: held.blocks.length, refusedTargetBlocks: 0, refusedTargetEvents: 0,
+      resumedFromBlock: recovered.fromBlock, recoveredBlocks: recovered.indexedBlocks, recoveredEvents: recovered.indexedEvents,
+      repeatedAddedBlocks: 0, repeatedAddedEvents: 0, sharedTransactionHash: true, distinctLogPositions: true,
+      retainedFinancialQueuedRecords: 1, financialProjectionUnchanged: true, parentTotalChangesUnchanged: true,
+      indexerNativeNonceUnchanged: true }));
+    completed = true;
+  } finally {
+    cleaning = true; const failures: unknown[] = [];
+    async function cleanup(action: () => unknown) { try { await action(); } catch (error) { failures.push(error); } }
+    for (const child of children) await cleanup(() => stopChild(child));
+    await cleanup(() => within(Promise.all(children.map(child => child.exit)), 6000, 'Every duplicate-evidence child close'));
+    await cleanup(() => formatted?.destroy()); await cleanup(() => financial?.close());
+    await cleanup(() => { relay?.closeAllConnections(); return relay?.listening
+      ? within(new Promise<void>((done, fail) => relay!.close(error => error ? fail(error) : done())), 8000, 'Duplicate relay close')
+      : Promise.resolve(); });
+    await cleanup(() => within<unknown>(startup ?? Promise.resolve(), 8000, 'Duplicate chain startup cleanup'));
+    await cleanup(() => within(chain?.close() ?? Promise.resolve(), 8000, 'Duplicate chain close'));
+    await cleanup(() => within(Promise.allSettled([...requests]), 8000, 'Duplicate request cleanup'));
+    if (directory && completed && failures.length === 0) await cleanup(() => {
+      assert.ok(children.every(child => child.closed), 'Duplicate-evidence files require every child to have closed');
+      const absolute = realpathSync(directory!);
+      assert.equal(dirname(absolute), realpathSync(workRoot));
+      assert.equal(dirname(resolve(directory!)), workRoot); assert.ok(basename(absolute).startsWith(scratchPrefix));
+      rmSync(absolute, { recursive: true, force: true });
+    });
+    if (failures.length) throw new AggregateError(failures, 'Duplicate-evidence native cleanup failed');
   }
 });

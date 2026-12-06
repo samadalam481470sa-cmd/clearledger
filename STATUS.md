@@ -1,6 +1,6 @@
 # ClearLedger status
 
-Updated: December 3, 2026 (America/Chicago).
+Updated: December 5, 2026 (America/Chicago).
 
 ## Scope and constraints
 
@@ -475,6 +475,16 @@ Project writes are confined to the new `outputs/clearledger/` directory and task
 
 - Extended Linux job `132765327224` passed all 10 steps on source `a0c13705da1434864e3f899eb15bf30dee398e64` and tree `60114eb751b60d0ddf1a937593040f0477867b99`. Its focused case passed in 653,219.816626 ms. Before and after restart it observed 322,696 and 322,559 ms respectively, with 60 bursts, 720 HTTP 200 responses, 296 invariant observations and 318 failed receipt attempts per window. Each window logged 21 failed receipts after its boundary. Combined active observation was 645,255 ms within a 646,229 ms receipt-route outage. The 871 ms closed-to-ready gap and one startup receipt attempt were excluded. All 1,440 reads passed the existing response and ledger assertions. Both payments settled with two journals and reconciliation 2/0. [Extended outage CI](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/43698870254).
 - Regular Linux job `132765327427` passed all 1,130 tests in 553,315.576838 ms with zero failures or skips on the same source. The default case passed in 189,736.254183 ms with 432 HTTP 200 responses and 183,006 ms of active observation. Fresh install, strict typecheck, Solidity 0.8.30 targeting Paris, the 35-module dashboard build and source count passed. The latest Besu result remains tied to the prior gas allowance revision. [Regular CI](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/43698870256).
+
+## Actual observer CLI duplicate-log refusal
+
+- Existing synthetic observer controls reject duplicate log positions. This increment adds a native HTTP/actual-CLI regression for an HTTP 200 response containing a duplicated genuine settlement log, then a healed restart. It changes test coverage and documentation; no production defect or new observation policy is claimed.
+- Final Windows/Node 24.22.1 verification passed all four actual observer CLI/EVM cases in 41,457.0334 ms, with zero failed/cancelled/skipped/todo tests. The new duplicate-evidence case passed in 6,597.2466 ms. Strict project TypeScript and scoped whitespace checks passed; independent read-only code/test review found no blockers.
+- Two genuine settlements share one transaction at block 10. A test-owned native HTTP relay returns HTTP 200 with one genuine log duplicated. A separate parent-provider probe confirms ethers preserves three formatted entries with two distinct positions; the actual failing child independently receives exactly one poisoned HTTP 200 reply after that probe. Its natural exit is 1 with the existing fixed invalid-evidence diagnostic and no success report. Fresh read-only transactions retain the exact ten-block empty prefix and checkpoint 9, with block 10 and its events absent.
+- After the relay heals, a second actual CLI starts at block 10, commits that one block and the two genuine events once, and exits 0. Fresh durable reads match the reported checkpoint, canonical target header and event count two. A third caught-up CLI exits 0, performs no log query and adds zero blocks/events; the complete retained observation projection is unchanged. All three child processes close before bounded relay/chain cleanup and guarded task-owned scratch removal. There is no forced termination or transport outage in this new refusal/heal control.
+- Fresh transactional read-only financial snapshots retain its bound deployment context, signed queued payment, accepted audit, schema, all rows and sequence. The parent connection total_changes and three mined native account nonces also stay unchanged across the observer passes. These logical/native-process checks do not establish byte-identical database files or physical WAL flush. The complete regular suite and build await publication CI.
+- Source-count refresh records 651,984 nonblank lines: application 165 files/30,363 physical/29,072 nonblank; attributed Besu unchanged at 4,484/714,385/622,912, including comments/tests and the attributed application-area adaptation. No completed new source-bound CI result is claimed yet. Prior regular, Besu and extended-outage evidence retain their stated source revisions below.
+- This control is limited to contradictory duplicate evidence from the configured RPC. It does not independently authenticate the chain, detect coherent omissions/fabrications, repair observation history, change the financial journal, or prove physical WAL flush, power loss, arbitrary timing or independent-host behavior.
 
 ## Early RPC numeric configuration validation
 
