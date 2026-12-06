@@ -85,7 +85,8 @@ export function makeServer(options: HttpOptions) {
       if (url.pathname.startsWith('/api/')) {
         if (!authenticated(req, apiKey)) { json(res, 401, { error: 'Bearer token required' }); return; }
         const client = req.socket.remoteAddress ?? 'local';
-        const now = Date.now(), old = rate.get(client);
+        // Quota windows measure elapsed time, independent of wall-clock corrections.
+        const now = performance.now(), old = rate.get(client);
         const counter = !old || now - old.started >= 60000 ? { started: now, count: 0 } : old;
         rate.set(client, counter);
         if (++counter.count > 240) { json(res, 429, { error: 'Rate limit exceeded' }); return; }
