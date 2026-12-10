@@ -78,6 +78,8 @@ A separate native development-EVM control now holds a genuine HTTP 200 log respo
 
 Normal restart begins at that rejected height and records the replacement branch's two same-transaction events once. A fourth caught-up invocation adds no block/event rows or log query. The queued signed financial record, its complete logical projection, parent write count and mined native nonces remain unchanged around the observer phases. The fixture's direct revert/reinclusion is distinct from the observer, whose relay receives no transaction-send calls.
 
+All five file cases passed locally on Node 24.22.1/Windows in 68,555.1168 ms, with strict TypeScript passing. Reviewed source `3587b1f1c5d60d67d0fc2ff047d2b0199ac3f481` passed [regular CI `48614750066`](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/48614750066) with all 1,683 tests, build, count and the aggregate gate; the new case took 6,139.748153 ms on Linux. The Besu and extended-outage workflows were not triggered by these native-test/documentation paths.
+
 This verifies an existing guard without changing production behavior or adding automatic repair. The retained checkpoint stays canonical; the uncommitted target changes during its log request. Surviving parent chain/providers, one development host, a bounded handshake and trusted RPC consistency remain explicit limits. [Actual measurements, source-bound CI and limits](../STATUS.md#actual-observer-cli-in-flight-block-replacement).
 
 ## Actual CLI duplicate-log refusal control
