@@ -352,6 +352,14 @@ RPC exceptions propagate without marking the affected payment for review merely 
 
 SQLite block integers outside JavaScript's safe integer range are invalid provenance. The exact SQLite value remains unchanged, but JavaScript/JSON reads of that invalid metadata can be approximate; API output must not be treated as an exact representation of it.
 
+### Finalized settlement removed by reorganization
+
+A successful reconciliation can move an already-journaled settlement to `review` when a real chain reorganization removes its recorded transaction. The original journal, authorization, signed bytes, inclusion fields and prior audit evidence remain; the review transition adds its own audit event. This preserves evidence for an explicit reviewed recovery procedure rather than automatically reversing or resending the payment.
+
+A later reconciliation scans still-settled records, so it can report zero new exceptions while that review remains outstanding. An authenticated replay of the original authorization still performs its signature check and returns the existing review with `replay: true`; it does not create a new queued payment. Journal-derived settled/review volume is retained posting history, distinct from the replacement chain's current balances.
+
+The native actual-CLI control covers a surviving control payment, removed target, post-review SIGKILL, exact evidence before restart and bounded no-dispatch observation through normal restart/replay/reconciliation. It uses one configured confirmation, describes application-level finalization and adds no automatic journal reversal/repair. [Measured verification and limits](../STATUS.md#finalized-settlement-review-after-reorganization).
+
 ### Dashboard reconciliation response deadline
 
 The dashboard gives each explicit Reconcile response a 60-second client deadline, including JSON-body parsing. Expiry stops the wait, aborts that client request and reports that the server may still finish; inspect refreshed payment history before retrying. The action becomes available again, with no automatic resubmission. A late result cannot refresh the dashboard or overwrite the timeout notice. Authentication changes and unmounting retain their parent-cancellation/session guards. This is a client wait limit, not a server scan deadline or rollback: already-started reconciliation can continue and commit review flags after the client disconnects. The server still drains the actual handler before resource closure. [Evidence and limits](../STATUS.md#dashboard-reconciliation-response-deadline).

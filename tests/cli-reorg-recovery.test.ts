@@ -571,3 +571,258 @@ test('the live RPC CLI rejects an in-flight stale receipt after its canonical bl
     if (failures.length) throw new AggregateError(failures, 'In-flight CLI reorganization cleanup failed');
   }
 });
+
+test('the actual RPC CLI retains a finalized settlement for review after a real reorganization and process crash', {
+  timeout: 120000
+}, async t => {
+  compile();
+  const children: CliHandle[] = [], requests = new Set<Promise<unknown>>();
+  const workRoot = resolve('../../work'), prefix = 'cli-settled-review-';
+  let directory: string | undefined, reader: Projection | undefined;
+  let chain: Awaited<ReturnType<typeof localChain>> | undefined;
+  let proxy: Awaited<ReturnType<typeof rpcProxy>> | undefined;
+  let completed = false, cleaning = false;
+  let startup: Promise<Awaited<ReturnType<typeof localChain>> | undefined> | undefined;
+  function track<T>(pending: Promise<T>) {
+    requests.add(pending); void pending.finally(() => requests.delete(pending)).catch(() => {}); return pending;
+  }
+  try {
+    startup = localChain().then(async started => {
+      if (cleaning) { await started.close(); return undefined; }
+      chain = started; return started;
+    });
+    void startup.catch(() => {});
+    const initialized = await within(startup, 'Settled-review development-chain startup', 45000);
+    assert.ok(initialized, 'The development chain must start before cleanup');
+    const local = initialized;
+    const relay = proxy = await rpcProxy(local.provider._getConnection().url);
+    mkdirSync(workRoot, { recursive: true }); directory = mkdtempSync(join(workRoot, prefix));
+    const db = join(directory, 'journal.sqlite');
+    const config = { db, rpc: relay.url, key: local.relayer.privateKey, router: String(local.router.target),
+      onSpawn: (handle: CliHandle) => { children.push(handle); } };
+    let cli = await startCli(config);
+    reader = new Projection(db);
+    const rpc = <T>(pending: Promise<T>) => within(track(pending), 'Settled-review direct chain request');
+    const latest = await rpc(local.provider.getBlock('latest')); assert.ok(latest);
+    const initialPayerTokens = await rpc(local.token.balanceOf(local.payer.address)) as bigint;
+    const initialPayeeTokens = await rpc(local.token.balanceOf(local.payee.address)) as bigint;
+    const signingDomain = domain(31337, config.router);
+    async function signed(amount: string, nonce: string) {
+      const payment: Payment = { paymentId: id(randomBytes(16).toString('hex')), payer: local.payer.address,
+        payee: local.payee.address, token: String(local.token.target), amount, nonce,
+        deadline: String(latest!.timestamp + 3600) };
+      return { payment, signature: await local.payer.signTypedData(signingDomain, paymentTypes, payment) };
+    }
+    const controlInput = await signed('125000000', '0'), targetInput = await signed('7000000', '1');
+    const controlId = paymentKey(controlInput.payment), targetId = paymentKey(targetInput.payment);
+    const freshSnapshot = () => {
+      const fresh = new Projection(db);
+      try { return fresh.transactionalSnapshot(); } finally { fresh.close(); }
+    };
+    async function accept(input: typeof controlInput) {
+      const response = await api(cli, 'payments', input); assert.equal(response.status, 202);
+      const result = await response.json() as { replay: boolean; payment: { id: string } };
+      assert.equal(result.replay, false); assert.equal(result.payment.id, paymentKey(input.payment));
+    }
+    const sends = () => relay.calls.filter(call => call.method === 'eth_sendRawTransaction');
+    const nativeAccounts = [local.admin, local.relayer, local.payer];
+    async function nativeState() {
+      return Promise.all(nativeAccounts.map(async wallet => ({
+        nonce: await rpc(local.provider.getTransactionCount(wallet.address, 'latest')),
+        balance: await rpc(local.provider.getBalance(wallet.address))
+      })));
+    }
+    await accept(controlInput);
+    await until(() => reader!.get(controlId)?.status === 'settled', 'The unaffected control did not finalize');
+    const control = reader.get(controlId)!; assert.ok(control.raw_tx && control.tx_hash);
+    assert.equal(keccak256(control.raw_tx), control.tx_hash);
+    const controlReceipt = await rpc(local.provider.getTransactionReceipt(control.tx_hash)); assert.ok(controlReceipt?.status === 1);
+    const controlBlock = await rpc(local.provider.getBlock(controlReceipt.blockNumber)); assert.ok(controlBlock?.hash);
+    assert.equal(controlBlock.hash, controlReceipt.blockHash); assert.equal(controlBlock.transactions[controlReceipt.index], control.tx_hash);
+    const afterControl = {
+      payerTokens: await rpc(local.token.balanceOf(local.payer.address)) as bigint,
+      payeeTokens: await rpc(local.token.balanceOf(local.payee.address)) as bigint,
+      paymentNonce: await rpc(local.router.nonces(local.payer.address)) as bigint,
+      native: await nativeState()
+    };
+    assert.equal(afterControl.payerTokens, initialPayerTokens - 125000000n);
+    assert.equal(afterControl.payeeTokens, initialPayeeTokens + 125000000n); assert.equal(afterControl.paymentNonce, 1n);
+    const snapshot = await rpc(local.provider.send('evm_snapshot', []));
+    await accept(targetInput);
+    await until(() => reader!.get(targetId)?.status === 'settled', 'The later target did not finalize');
+    const target = reader.get(targetId)!; assert.ok(target.raw_tx && target.tx_hash && target.block_hash);
+    assert.equal(keccak256(target.raw_tx), target.tx_hash);
+    assert.equal(Transaction.from(target.raw_tx).nonce, Transaction.from(control.raw_tx).nonce + 1);
+    const targetReceipt = await rpc(local.provider.getTransactionReceipt(target.tx_hash)); assert.ok(targetReceipt?.status === 1);
+    const targetBlock = await rpc(local.provider.getBlock(targetReceipt.blockNumber)); assert.ok(targetBlock?.hash);
+    assert.equal(targetBlock.hash, targetReceipt.blockHash); assert.equal(targetBlock.transactions[targetReceipt.index], target.tx_hash);
+    assert.ok(targetBlock.number > controlBlock.number);
+    assert.equal(target.block_number, targetReceipt.blockNumber); assert.equal(target.block_hash, targetReceipt.blockHash);
+    assert.equal(sends().length, 2);
+    assert.ok(sends()[0].params?.[0] === control.raw_tx && sends()[1].params?.[0] === target.raw_tx);
+    const journalsBefore = reader.journals(), auditBefore = reader.events();
+    assert.equal(journalsBefore.length, 2); assert.equal(auditBefore.length, 6);
+    for (const row of [control, target]) {
+      const journal = journalsBefore.find(entry => entry.payment_id === row.id); assert.ok(journal);
+      assert.equal(journal.tx_hash, row.tx_hash); assert.equal(journal.block_number, row.block_number); assert.equal(journal.block_hash, row.block_hash);
+      for (const action of ['accepted', 'broadcast-prepared', 'settled'])
+        assert.equal(auditBefore.filter(event => event.payment_id === row.id && event.action === action).length, 1);
+    }
+    assert.equal(await rpc(local.token.balanceOf(local.payee.address)), initialPayeeTokens + 132000000n);
+    assert.equal(await rpc(local.router.nonces(local.payer.address)), 2n);
+    const finalizedProjection = freshSnapshot();
+    const cleanResponse = await api(cli, 'reconcile', {}); assert.equal(cleanResponse.status, 200);
+    const clean = await cleanResponse.json() as { checked: number; exceptions: string[]; outstandingReviews: number };
+    assert.equal(clean.checked, 2); assert.deepEqual(clean.exceptions, []); assert.equal(clean.outstandingReviews, 0);
+    assert.equal(freshSnapshot(), finalizedProjection);
+
+    // Only the fixture changes the chain. Both payments are already settled,
+    // so the autonomous worker has no unresolved reservation to recover.
+    assert.equal(await rpc(local.provider.send('evm_revert', [snapshot])), true);
+    await rpc(local.provider.send('evm_increaseTime', [5]));
+    for (let height = await rpc(local.provider.getBlockNumber()); height < targetReceipt.blockNumber; height++)
+      await rpc(local.provider.send('evm_mine', []));
+    const replacement = await rpc(local.provider.getBlock(targetReceipt.blockNumber)); assert.ok(replacement?.hash);
+    assert.equal(replacement.transactions.length, 0); assert.notEqual(replacement.hash, targetReceipt.blockHash);
+    assert.equal(await rpc(local.provider.getTransactionReceipt(target.tx_hash)), null);
+    assert.equal(await rpc(local.provider.getTransaction(target.tx_hash)), null);
+    assert.equal((await rpc(local.provider.getBlock(controlReceipt.blockNumber)))?.hash, controlReceipt.blockHash);
+    async function replacementState() {
+      assert.equal(await rpc(local.token.balanceOf(local.payer.address)), afterControl.payerTokens);
+      assert.equal(await rpc(local.token.balanceOf(local.payee.address)), afterControl.payeeTokens);
+      assert.equal(await rpc(local.router.nonces(local.payer.address)), afterControl.paymentNonce);
+      assert.equal(await rpc(local.router.processed(local.payer.address, controlInput.payment.paymentId)), true);
+      assert.equal(await rpc(local.router.processed(local.payer.address, targetInput.payment.paymentId)), false);
+      assert.deepEqual(await nativeState(), afterControl.native);
+      assert.equal(await rpc(local.provider.getTransactionReceipt(target.tx_hash!)), null);
+      assert.equal(await rpc(local.provider.getTransaction(target.tx_hash!)), null);
+      assert.equal(await rpc(local.provider.getBlockNumber()), targetReceipt!.blockNumber);
+    }
+    await replacementState(); assert.equal(freshSnapshot(), finalizedProjection);
+    const reviewResponse = await api(cli, 'reconcile', {}); assert.equal(reviewResponse.status, 200);
+    const reviewResult = await reviewResponse.json() as { checked: number; exceptions: string[]; outstandingReviews: number };
+    assert.equal(reviewResult.checked, 2); assert.deepEqual(reviewResult.exceptions, [targetId]); assert.equal(reviewResult.outstandingReviews, 1);
+    const reviewed = reader.get(targetId)!;
+    const reviewError = 'Recorded settlement no longer matches canonical receipt and journal';
+    assert.equal(reviewed.status, 'review'); assert.equal(reviewed.error, reviewError);
+    for (const field of Object.keys(target) as (keyof RecordRow)[]) if (!['status', 'error', 'updated_at'].includes(field))
+      assert.ok(reviewed[field] === target[field], 'Review changed retained authorization or inclusion evidence');
+    assert.deepEqual(reader.get(controlId), control); assert.deepEqual(reader.journals(), journalsBefore);
+    const auditReviewed = reader.events(); assert.equal(auditReviewed.length, 7);
+    assert.deepEqual(auditReviewed.slice(0, 6), auditBefore);
+    assert.equal(auditReviewed[6].payment_id, targetId); assert.equal(auditReviewed[6].action, 'review');
+    assert.equal(auditReviewed[6].detail, reviewError);
+    assert.equal(auditReviewed.filter(event => event.action === 'review').length, 1);
+    const reviewProjection = freshSnapshot();
+    const settleSelector = local.router.interface.getFunction('settle')!.selector.toLowerCase();
+    const authSelector = local.router.interface.getFunction('isValidPaymentSignature')!.selector.toLowerCase();
+    const callData = (call: typeof relay.calls[number]) => {
+      const request = call.params?.[0] as { data?: string; input?: string } | undefined;
+      return String(request?.data ?? request?.input ?? '').toLowerCase();
+    };
+    const dispatchCalls = (from: number) => relay.calls.slice(from).filter(call =>
+      ['eth_sendRawTransaction', 'eth_sendTransaction', 'eth_estimateGas', 'eth_getTransactionCount'].includes(call.method) ||
+      (call.method === 'eth_call' && callData(call).startsWith(settleSelector)));
+    const afterReviewCalls = relay.calls.length;
+    const targetReceiptCalls = () => relay.calls.filter(call => call.method === 'eth_getTransactionReceipt' &&
+      String(call.params?.[0]).toLowerCase() === target.tx_hash!.toLowerCase()).length;
+    const receiptBaseline = targetReceiptCalls();
+    async function publicReview() {
+      const response = await api(cli, 'payments/' + encodeURIComponent(targetId)); assert.equal(response.status, 200);
+      const value = await response.json() as Record<string, unknown>;
+      assert.deepEqual(Object.keys(value).sort(), ['id', 'status', 'tx_hash', 'block_number', 'block_hash', 'error',
+        'created_at', 'updated_at', 'payment'].sort());
+      assert.equal(value.id, targetId); assert.equal(value.status, 'review'); assert.equal(value.error, reviewError);
+      assert.equal(value.tx_hash, target.tx_hash); assert.equal(value.block_number, target.block_number);
+      assert.equal(value.block_hash, target.block_hash); assert.deepEqual(value.payment, JSON.parse(target.payload));
+      return value;
+    }
+    const originalPublicReview = await publicReview();
+    async function totals() {
+      const response = await api(cli, 'totals'); assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { assets: [{ token: String(local.token.target).toLowerCase(),
+        settledPayments: 1, settledBaseUnits: '125000000', reviewPayments: 1, reviewBaseUnits: '7000000' }] });
+    }
+    async function observeNoDispatch(label: string) {
+      const version = reader!.dataVersion(), start = performance.now(); let observations = 0;
+      await within((async () => {
+        do {
+          assert.equal(cli.child.exitCode, null); assert.equal(cli.child.signalCode, null);
+          assert.equal(freshSnapshot(), reviewProjection); assert.equal(reader!.dataVersion(), version);
+          assert.equal(dispatchCalls(afterReviewCalls).length, 0); assert.equal(targetReceiptCalls(), receiptBaseline);
+          observations++; await new Promise(done => setTimeout(done, 125));
+        } while (performance.now() - start < 2500);
+      })(), label, 8000);
+      const elapsedMs = performance.now() - start; assert.ok(elapsedMs >= 2500 && observations >= 3);
+      const health = await fetch(cli.url + '/healthz', { signal: AbortSignal.timeout(5000) });
+      assert.equal(health.status, 200); assert.equal((await health.json() as { status: string }).status, 'ok');
+      await replacementState(); await totals(); assert.deepEqual(await publicReview(), originalPublicReview);
+      assert.equal(freshSnapshot(), reviewProjection); assert.equal(dispatchCalls(afterReviewCalls).length, 0);
+      return { elapsedMs: Math.floor(elapsedMs), observations };
+    }
+    const beforeCrash = await observeNoDispatch('Review observation before process crash');
+    // This controlled fault occurs after the review transaction is durable,
+    // not during SQLite COMMIT. The replacement writer is the normal entry point.
+    const crashedPid = cli.child.pid;
+    assert.ok(crashedPid, 'The fault must target the tracked live CLI process');
+    assert.equal(cli.child.exitCode, null); assert.equal(cli.child.signalCode, null);
+    assert.equal(cli.child.kill('SIGKILL'), true, 'The tracked live CLI must accept the explicit fault signal');
+    const crashExit = await within(cli.exited, 'Reviewed CLI fault-process close', 6000);
+    assert.ok(crashExit.signal === 'SIGKILL' || (crashExit.code !== null && crashExit.code !== 0));
+    assert.equal(freshSnapshot(), reviewProjection, 'Crash changed the durable review before another writer opened');
+    reader.close(); reader = new Projection(db);
+    assert.equal(reader.transactionalSnapshot(), reviewProjection, 'Fresh reader must see the exact review before restart');
+    cli = await startCli({ ...config, apiKey: cli.apiKey });
+    assert.notEqual(cli.child.pid, crashedPid); assert.equal(children.length, 2);
+    assert.equal(freshSnapshot(), reviewProjection);
+    assert.deepEqual(await publicReview(), originalPublicReview);
+    const replayStart = relay.calls.length;
+    const replayResponse = await api(cli, 'payments', targetInput); assert.equal(replayResponse.status, 200);
+    const replay = await replayResponse.json() as { replay: boolean; payment: Record<string, unknown> };
+    assert.equal(replay.replay, true); assert.deepEqual(replay.payment, originalPublicReview);
+    assert.ok(relay.calls.slice(replayStart).some(call => call.method === 'eth_call' && callData(call).startsWith(authSelector)),
+      'Replay must perform the genuine authorization read while preserving the existing review');
+    const repeatResponse = await api(cli, 'reconcile', {}); assert.equal(repeatResponse.status, 200);
+    const repeat = await repeatResponse.json() as { checked: number; exceptions: string[]; outstandingReviews: number };
+    assert.equal(repeat.checked, 1); assert.deepEqual(repeat.exceptions, []); assert.equal(repeat.outstandingReviews, 1);
+    assert.equal(freshSnapshot(), reviewProjection); assert.equal(targetReceiptCalls(), receiptBaseline);
+    const afterRestart = await observeNoDispatch('Review observation after restart, replay and reconciliation');
+    assert.deepEqual(reader.get(controlId), control); assert.deepEqual(reader.get(targetId), reviewed);
+    assert.deepEqual(reader.journals(), journalsBefore); assert.deepEqual(reader.events(), auditReviewed);
+    assert.equal(sends().length, 2); assert.equal(dispatchCalls(afterReviewCalls).length, 0);
+    t.diagnostic(JSON.stringify({
+      actualCliLifetimes: children.length, faultProcessKills: 1, finalizedBeforeReorganization: 2,
+      unchangedControlBlock: controlReceipt.blockNumber, orphanedTargetBlock: targetReceipt.blockNumber,
+      replacementBlock: replacement.number, targetReceiptAndTransactionAbsent: true,
+      initialReconciliationChecked: reviewResult.checked, newReviewExceptions: reviewResult.exceptions.length,
+      repeatedReconciliationChecked: repeat.checked, repeatedNewReviewExceptions: repeat.exceptions.length,
+      outstandingReviews: repeat.outstandingReviews, retainedJournalRows: journalsBefore.length,
+      retainedAuditEvents: auditReviewed.length, reviewAuditEvents: 1, originalEvidenceRetained: true,
+      exactProjectionBeforeRestart: true, replayReturnedReview: true, authorizationReadObserved: true,
+      beforeCrashObservationMs: beforeCrash.elapsedMs, beforeCrashObservations: beforeCrash.observations,
+      afterRestartObservationMs: afterRestart.elapsedMs, afterRestartObservations: afterRestart.observations,
+      nominalWorkerIntervalMs: 1000, postReviewDispatchCalls: 0, serviceSendAttempts: sends().length,
+      journalSettledBaseUnits: '125000000', journalReviewBaseUnits: '7000000', canonicalTransferBaseUnits: '125000000'
+    }));
+    completed = true;
+  } finally {
+    cleaning = true;
+    const failures: unknown[] = [];
+    async function cleanup(action: () => unknown) { try { await action(); } catch (error) { failures.push(error); } }
+    for (const child of children) await cleanup(() => child.kill());
+    await cleanup(() => within(Promise.all(children.map(child => child.exited)), 'Every settled-review CLI close', 6000));
+    await cleanup(() => reader?.close());
+    await cleanup(() => proxy && within(proxy.close(), 'Settled-review RPC proxy close', 8000));
+    await cleanup(() => within<unknown>(startup ?? Promise.resolve(), 'Settled-review startup cleanup', 8000));
+    await cleanup(() => chain && within(chain.close(), 'Settled-review chain close', 8000));
+    await cleanup(() => within(Promise.allSettled([...requests]), 'Settled-review direct request cleanup', 8000));
+    if (directory && completed && failures.length === 0) await cleanup(() => {
+      const actual = realpathSync(directory!);
+      assert.equal(dirname(actual), realpathSync(workRoot)); assert.equal(dirname(resolve(directory!)), workRoot);
+      assert.ok(basename(actual).startsWith(prefix));
+      assert.ok(children.every(child => child.child.exitCode !== null || child.child.signalCode !== null));
+      rmSync(actual, { recursive: true, force: true });
+    });
+    if (failures.length) throw new AggregateError(failures, 'Settled-review CLI reorganization cleanup failed');
+  }
+});
