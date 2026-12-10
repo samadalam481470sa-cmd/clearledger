@@ -89,7 +89,7 @@ The results below belong to the stated source revisions. Documentation-only comm
 | CLI crash and rollback recovery | `86460563` | The CLI recovered the original signed reservation after a controlled Ganache rollback, then settled two payments on the final chain with two journals and reconciliation 2/0. [Evidence](STATUS.md#cli-recovery-after-a-rolled-back-settlement) |
 | Extended receipt outage | `4cb06b6` | With 201 historical settlements, eight frozen journal continuations survived abrupt CLI restart and two five-minute minimum windows: 636,985 ms active and 1,920 authenticated HTTP 200 burst responses. All three capped overview/oldest-lookup controls passed. Healing produced 203 journals, nine fresh pages and reconciliation 203/0, preserving 609 audit events. [Dedicated CI run](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/46679495364) · [Evidence and limits](STATUS.md#extended-outage-with-201-historical-payments) |
 
-The dedicated outage workflow runs when its own definition or the outage test changes. Other source revisions can use manual dispatch. Its extended profile requires 201 historical settlements, eight frozen journal continuations, 32-request bursts about every ten seconds and a 100-row overview preview with exact lookup beyond it; healing must produce 203 postings. The regular suite retains 101 historical settlements, four continuations and 16-request bursts about every five seconds, producing 103 postings. The receipt-route fault leaves the parent with direct chain access. Active observation excludes historical setup, rate-bucket cooldown, startup and restart downtime. The table records completed evidence at its stated revisions. [Outage procedure and limits](docs/API.md#recovery).
+The dedicated outage workflow runs when its own definition or the outage test changes. Other source revisions can use manual dispatch. Its extended profile is configured for 401 historical settlements, 16 frozen continuations, 64-request bursts every 25 seconds and healing to 403 postings; verification is pending. The nominal average is 153.6 history requests/minute, below the former 192, while dataset and burst size double. The regular suite retains 101 historical settlements, four continuations and 16-request bursts about every five seconds, producing 103 postings. The receipt-route fault leaves the parent with direct chain access. Active observation excludes historical setup, rate-bucket cooldown, startup and restart downtime. The table records completed evidence at its stated revisions. [Outage procedure and limits](docs/API.md#recovery).
 
 The network checks use one host and a test contract wallet. Browser layout, mounted interactions and accessibility remain unverified because browser-origin access was denied. Longer load tests, arbitrary partitions, independent-host failures and production operation remain future work.
 
@@ -97,13 +97,13 @@ Detailed regression results and earlier failures retain their original source re
 
 ## More than 100,000 source lines
 
-The [machine-readable count](docs/source-count.json) records **652,394 nonblank source lines**, including comments and tests.
+The [machine-readable count](docs/source-count.json) records **652,404 nonblank source lines**, including comments and tests.
 
 | Source area | Files | Nonblank lines |
 | --- | --- | --- |
-| ClearLedger application area | 166 | 29,482 |
+| ClearLedger application area | 166 | 29,492 |
 | Attributed Besu snapshot | 4,484 | 622,912 |
-| Combined | 4,650 | 652,394 |
+| Combined | 4,650 | 652,404 |
 
 Package installs, lockfiles, JSON, documentation, generated output and databases are excluded. Application-area counting includes the clearly attributed OpenZeppelin-derived signature-check adaptation. Application code is MIT-licensed. Besu and dependencies retain their own licenses, and the consensus implementation belongs to Besu. [Provenance and licenses](docs/PROVENANCE.md).
 

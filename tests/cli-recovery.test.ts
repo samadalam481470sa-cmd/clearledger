@@ -14,16 +14,24 @@ import { rpcProxy } from './fixtures/rpc-proxy.ts';
 
 const EXTENDED_OUTAGE = process.env.CLEARLEDGER_LONG_RECEIPT_OUTAGE === '1';
 const MIN_WINDOW_MS = EXTENDED_OUTAGE ? 300000 : 90000;
-const PHASE_BUDGET_MS = MIN_WINDOW_MS * 4 / 3, HISTORY_INTERVAL_MS = EXTENDED_OUTAGE ? 10000 : 5000;
+const PHASE_BUDGET_MS = MIN_WINDOW_MS * 4 / 3, HISTORY_INTERVAL_MS = EXTENDED_OUTAGE ? 25000 : 5000;
 const MIN_ACTIVE_ATTEMPTS = EXTENDED_OUTAGE ? 290 : 80;
 const MIN_HISTORY_BURSTS = MIN_WINDOW_MS / HISTORY_INTERVAL_MS;
-const HISTORY_READERS_PER_BURST = EXTENDED_OUTAGE ? 8 : 4;
+const HISTORY_READERS_PER_BURST = EXTENDED_OUTAGE ? 16 : 4;
 const HISTORY_REQUESTS_PER_BURST = HISTORY_READERS_PER_BURST * 4; // Two exact lookups, a filtered payment page and frozen journal page.
-const HISTORICAL_PAYMENTS = EXTENDED_OUTAGE ? 201 : 101, HISTORICAL_AMOUNT = 1000000n;
-const HISTORY_SETUP_BUDGET_MS = EXTENDED_OUTAGE ? 600000 : 300000;
+const HISTORICAL_PAYMENTS = EXTENDED_OUTAGE ? 401 : 101, HISTORICAL_AMOUNT = 1000000n;
+const HISTORY_SETUP_BUDGET_MS = EXTENDED_OUTAGE ? 1200000 : 300000;
 const API_RATE_WINDOW_MS = 60000, HISTORY_COOLDOWN_MS = API_RATE_WINDOW_MS + 100, HISTORY_COOLDOWN_BUDGET_MS = 65000;
 const NOMINAL_HISTORY_REQUESTS_PER_MINUTE = HISTORY_REQUESTS_PER_BURST * API_RATE_WINDOW_MS / HISTORY_INTERVAL_MS;
 const TEST_TIMEOUT_MS = PHASE_BUDGET_MS * 2 + HISTORY_SETUP_BUDGET_MS + 180000;
+// Allow an inclusive burst boundary plus the regular profile's forced endpoint
+// burst. Healing reads every frozen/fresh page, overview/oldest, two replays and reconciliation.
+const MAX_HISTORY_BURSTS_PER_BUCKET = Math.floor(API_RATE_WINDOW_MS / HISTORY_INTERVAL_MS) + 1 + (EXTENDED_OUTAGE ? 0 : 1);
+const POST_HEALING_CONTROL_REQUESTS = HISTORY_READERS_PER_BURST + Math.ceil((HISTORICAL_PAYMENTS + 2) / 25) + 5;
+const CONFIGURED_BUCKET_REQUEST_CEILING = MAX_HISTORY_BURSTS_PER_BUCKET * HISTORY_REQUESTS_PER_BURST + POST_HEALING_CONTROL_REQUESTS;
+assert.ok(Number.isInteger(MIN_HISTORY_BURSTS) && MIN_HISTORY_BURSTS > 0, 'Outage windows require a whole number of history bursts');
+assert.ok(CONFIGURED_BUCKET_REQUEST_CEILING <= 240, 'History bursts and healing controls exceed the fixed API quota');
+assert.ok(TEST_TIMEOUT_MS < 3600000, 'The driver budget must remain below its common one-hour authorization deadline');
 
 interface Journal {
   payment_id: string; token: string; debit_account: string; credit_account: string;
@@ -319,7 +327,7 @@ test(`the actual RPC CLI autonomously recovers after two ${MIN_WINDOW_MS / 1000}
           'payments?limit=25&status=broadcast',
           frozen.path
         ]);
-        // Both profiles schedule 192 GETs/minute below the 240/minute API limit.
+        // Regular bursts schedule 192 GETs/minute; extended bursts schedule 153.6.
         // Extended observations use only periodic bursts so healing and frozen-page
         // checks retain headroom; default observations keep their boundary burst.
         // Each reader gets a different continuation; every frozen page is checked.
@@ -397,6 +405,7 @@ test(`the actual RPC CLI autonomously recovers after two ${MIN_WINDOW_MS / 1000}
           readersPerBurst: HISTORY_READERS_PER_BURST, requestsPerBurst: HISTORY_REQUESTS_PER_BURST,
           historyIntervalMs: HISTORY_INTERVAL_MS, minimumHistoryBursts: MIN_HISTORY_BURSTS,
           nominalRequestsPerMinute: NOMINAL_HISTORY_REQUESTS_PER_MINUTE,
+          postHealingControlRequests: POST_HEALING_CONTROL_REQUESTS, configuredBucketRequestCeiling: CONFIGURED_BUCKET_REQUEST_CEILING,
           historicalJournalRows: HISTORICAL_PAYMENTS, frozenJournalPages: frozenJournalPages.map(({ page }) => page.items.length),
           historyBursts, historyResponses, historyResponseStatuses: [...historyResponseStatuses],
           firstHistoryElapsedMs: firstHistoryElapsedMs === undefined ? null : Math.floor(firstHistoryElapsedMs),
@@ -484,6 +493,7 @@ test(`the actual RPC CLI autonomously recovers after two ${MIN_WINDOW_MS / 1000}
       readersPerBurst: HISTORY_READERS_PER_BURST, requestsPerBurst: HISTORY_REQUESTS_PER_BURST,
       historyIntervalMs: HISTORY_INTERVAL_MS, minimumHistoryBursts: MIN_HISTORY_BURSTS,
       nominalRequestsPerMinute: NOMINAL_HISTORY_REQUESTS_PER_MINUTE,
+      postHealingControlRequests: POST_HEALING_CONTROL_REQUESTS, configuredBucketRequestCeiling: CONFIGURED_BUCKET_REQUEST_CEILING,
       historicalPayments: HISTORICAL_PAYMENTS, historySetupMs: Math.floor(historySetupMs), historySetupBudgetMs: HISTORY_SETUP_BUDGET_MS,
       historyCooldownMs: Math.floor(historyCooldownMs), cooldownExcludedFromSetupAndOutageWindows: true,
       historicalJournalPages: historicalPages.map(({ page }) => page.items.length),
