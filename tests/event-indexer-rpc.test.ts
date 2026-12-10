@@ -921,3 +921,268 @@ test('the actual event indexer CLI refuses duplicate HTTP log evidence before it
     if (failures.length) throw new AggregateError(failures, 'Duplicate-evidence native cleanup failed');
   }
 });
+
+test('the actual event indexer CLI refuses a block replaced during its log request and resumes the replacement branch once', {
+  timeout: 180000
+}, async t => {
+  const children: ChildHandle[] = [], requests = new Set<Promise<unknown>>();
+  let chain: Awaited<ReturnType<typeof localChain>> | undefined;
+  let startup: Promise<Awaited<ReturnType<typeof localChain>> | undefined> | undefined;
+  let financial: Store | undefined, relay: Server | undefined;
+  let directory: string | undefined, cleaning = false, completed = false, fixtureFailed = false;
+  let enter!: () => void, release!: () => void;
+  const entered = new Promise<void>(done => { enter = done; });
+  const held = new Promise<void>(done => { release = done; });
+  let holdLogs = false, heldReplies = 0, released = false;
+  const calls: { method: string; params?: unknown[] }[] = [];
+  const evidence: { kind: 'header' | 'logs'; hash: string; status: number; afterRelease: boolean }[] = [];
+  function track<T>(pending: Promise<T>) {
+    requests.add(pending); void pending.finally(() => requests.delete(pending)).catch(() => {}); return pending;
+  }
+  function rpc<T>(pending: Promise<T>) { return within(track(pending), 10000, 'In-flight indexer reorganization request'); }
+  try {
+    compile(); const artifact = compileBatchSettler();
+    startup = localChain().then(async started => {
+      if (cleaning) { await started.close(); return undefined; }
+      chain = started; return started;
+    });
+    void startup.catch(() => {});
+    chain = await within(startup, 45000, 'In-flight indexer reorganization chain startup');
+    assert.ok(chain);
+    mkdirSync(workRoot, { recursive: true }); directory = mkdtempSync(join(workRoot, scratchPrefix));
+    const runtimeTemp = join(directory, 'runtime-tmp'); mkdirSync(runtimeTemp);
+    const observationPath = join(directory, 'observations.sqlite'), financialPath = join(directory, 'financial.sqlite');
+    const routerAddress = await rpc(chain.router.getAddress()) as string;
+    const genesis = await rpc(chain.provider.getBlock(0)); assert.ok(genesis?.hash);
+    const batch: any = await rpc(new ContractFactory(artifact.abi, artifact.bytecode, chain.admin).deploy());
+    await rpc(batch.waitForDeployment());
+    const batchAddress = await rpc(batch.getAddress()) as string;
+    const grant = await rpc(chain.router.grantRole(await rpc(chain.router.SETTLER_ROLE()), batchAddress)) as ContractTransactionResponse;
+    await rpc(grant.wait());
+    const latest = await rpc(chain.provider.getBlock('latest')); assert.ok(latest);
+    const signingDomain = domain(31337, routerAddress);
+    const payments: Payment[] = [1, 2].map((amount, index) => ({
+      paymentId: id('indexer-inflight-reorganization-' + index), payer: chain!.payer.address, payee: chain!.payee.address,
+      token: String(chain!.token.target), amount: String(amount * 1000000), nonce: String(index),
+      deadline: String(latest.timestamp + 3600)
+    }));
+    const signatures = await Promise.all(payments.map(payment => chain!.payer.signTypedData(signingDomain, paymentTypes, payment)));
+    financial = new Store(financialPath);
+    bindDatabaseContext(financial.db, { chainId: 31337, genesisHash: genesis.hash, router: routerAddress, relayer: chain.relayer.address });
+    const accepted = financial.accept(payments[0], digest(payments[0], signingDomain), signatures[0]);
+    function financialSnapshot() {
+      const reader = new DatabaseSync(financialPath, { readOnly: true });
+      try { reader.exec('BEGIN'); const result = databaseSnapshot(reader); reader.exec('COMMIT'); return result; }
+      catch (error) { if (reader.isTransaction) reader.exec('ROLLBACK'); throw error; }
+      finally { reader.close(); }
+    }
+    const financialBefore = financialSnapshot(), financialChanges = financial.db.prepare('SELECT total_changes() AS n').get()!.n;
+    const payerBalance = await rpc(chain.token.balanceOf(chain.payer.address)) as bigint;
+    const payeeBalance = await rpc(chain.token.balanceOf(chain.payee.address)) as bigint;
+    const nativeNonce = await rpc(chain.provider.getTransactionCount(chain.relayer.address, 'latest'));
+    const raw = await chain.relayer.signTransaction({ type: 0, chainId: 31337, nonce: nativeNonce,
+      to: batchAddress, value: 0n, data: batch.interface.encodeFunctionData('settleBatch', [routerAddress, payments, signatures]),
+      gasLimit: 1000000n, gasPrice: 2000000000n });
+    const snapshot = await rpc(chain.provider.send('evm_snapshot', []));
+    const txHash = await rpc(chain.provider.send('eth_sendRawTransaction', [raw])) as string;
+    const oldReceipt = await rpc(chain.provider.getTransactionReceipt(txHash)); assert.ok(oldReceipt?.status === 1);
+    const target = oldReceipt.blockNumber, targetQuantity = '0x' + target.toString(16);
+    const topic = chain.router.interface.getEvent('PaymentSettled').topicHash as string;
+    const settlementLogs = (receipt: NonNullable<typeof oldReceipt>) => receipt.logs.filter(log =>
+      log.address.toLowerCase() === routerAddress.toLowerCase() && log.topics[0] === topic);
+    const oldLogs = settlementLogs(oldReceipt); assert.equal(oldLogs.length, 2);
+    assert.ok(target > 0 && target < 64);
+    await rpc(chain.provider.send('evm_mine', []));
+    const nativeNonces = await Promise.all([chain.admin, chain.relayer, chain.payer].map(wallet =>
+      rpc(chain!.provider.getTransactionCount(wallet.address, 'latest'))));
+    const upstream = chain.provider._getConnection().url;
+    relay = createServer((req, res) => {
+      track((async () => {
+        try {
+          const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(chunk);
+          const body = Buffer.concat(chunks).toString('utf8'), payload = JSON.parse(body);
+          const entries: { id: unknown; method: string; params?: any[] }[] = Array.isArray(payload) ? payload : [payload];
+          calls.push(...entries);
+          const response = await fetch(upstream, { method: 'POST', body, headers: { 'Content-Type': 'application/json' },
+            signal: AbortSignal.timeout(5000) });
+          assert.equal(response.status, 200);
+          const bytes = Buffer.from(await response.arrayBuffer()), value = JSON.parse(bytes.toString('utf8'));
+          const replies = Array.isArray(value) ? value : [value];
+          for (const reply of replies) {
+            const call = entries.find(entry => entry.id === reply.id); assert.ok(call);
+            if (call.method === 'eth_getBlockByNumber' && call.params?.[0] === targetQuantity) {
+              assert.equal(reply.result.number, targetQuantity);
+              assert.deepEqual(reply.result.transactions, [txHash]);
+              evidence.push({ kind: 'header', hash: reply.result.hash.toLowerCase(), status: response.status, afterRelease: released });
+            }
+            const filter = call.method === 'eth_getLogs' ? call.params?.[0] : undefined;
+            if (!holdLogs || filter?.fromBlock !== targetQuantity) continue;
+            assert.equal(filter.toBlock, targetQuantity); assert.equal(String(filter.address).toLowerCase(), routerAddress.toLowerCase());
+            assert.deepEqual(filter.topics, [topic.toLowerCase()]);
+            assert.equal(reply.result.length, 2);
+            assert.deepEqual(reply.result.map((log: any) => ({ hash: log.blockHash, transaction: log.transactionHash,
+              index: Number(BigInt(log.logIndex)), topics: log.topics, data: log.data })), oldLogs.map((log): {
+                hash: string; transaction: string; index: number; topics: string[]; data: string
+              } => ({
+              hash: oldReceipt.blockHash, transaction: txHash, index: log.index, topics: [...log.topics], data: log.data })));
+            assert.deepEqual(evidence, [{ kind: 'header', hash: oldReceipt.blockHash.toLowerCase(), status: 200, afterRelease: false }]);
+            evidence.push({ kind: 'logs', hash: oldReceipt.blockHash.toLowerCase(), status: response.status, afterRelease: false });
+            holdLogs = false; heldReplies++; enter();
+            await within(held, 12000, 'Held genuine old-branch log response');
+          }
+          // The original response bytes, including both old-branch logs, are
+          // returned unchanged after the parent has replaced the actual block.
+          res.writeHead(response.status, { 'Content-Type': 'application/json' }); res.end(bytes);
+        } catch {
+          if (!cleaning) fixtureFailed = true;
+          if (!res.destroyed) { res.writeHead(502); res.end('In-flight reorganization relay failed'); }
+        }
+      })());
+    });
+    await within(new Promise<void>((done, fail) => { relay!.once('error', fail); relay!.listen(0, '127.0.0.1', done); }),
+      8000, 'In-flight reorganization relay readiness');
+    const relayUrl = 'http://127.0.0.1:' + (relay.address() as { port: number }).port;
+    const common = { RPC_URL: relayUrl, CHAIN_ID: '31337', ROUTER_ADDRESS: routerAddress, INDEXER_DB_PATH: observationPath,
+      INDEX_FROM_BLOCK: '0', INDEX_CONFIRMATIONS: '2', INDEX_MAX_BLOCKS: '64', RPC_TIMEOUT_MS: '15000',
+      DB_PATH: financialPath, TEMP: runtimeTemp, TMP: runtimeTemp, TMPDIR: runtimeTemp };
+    async function finish(handle: ChildHandle, expectedCode = 0) {
+      const exit = await within(handle.exit, 35000, 'In-flight reorganization one-pass CLI');
+      assert.equal(exit.code, expectedCode); assert.equal(exit.signal, null); assert.equal(handle.closed, true);
+      assert.equal(handle.output.spawnFailed, false); assert.equal(handle.output.overflow, false); assert.equal(fixtureFailed, false);
+      for (const marker of [relayUrl, 'In-flight reorganization relay failed',
+        'unused-indexer-signer-sentinel', 'unused-indexer-api-sentinel'])
+        assert.ok(!(handle.output.stdout + handle.output.stderr).includes(marker));
+      return handle;
+    }
+    function start(maxBlocks = '64') { return startIndexer({ ...common, INDEX_MAX_BLOCKS: maxBlocks }, child => children.push(child)); }
+    function report(handle: ChildHandle) {
+      const lines = handle.output.stdout.trim().split(/\r?\n/); assert.equal(lines.length, 1);
+      const value = JSON.parse(lines[0]); assert.equal(value.result, 'indexed'); assert.equal(value.confirmedHead, target); return value;
+    }
+    function captureCommitted() {
+      const reader = new DatabaseSync(observationPath, { readOnly: true });
+      try {
+        reader.exec('BEGIN'); const result = { snapshot: databaseSnapshot(reader),
+          checkpoint: reader.prepare('SELECT number,hash FROM observation_checkpoint WHERE singleton=1').get()!,
+          blocks: reader.prepare('SELECT number,hash,parent_hash,event_count FROM observed_blocks ORDER BY number').all(),
+          events: reader.prepare('SELECT * FROM observed_events ORDER BY block_number,log_index').all(),
+          context: reader.prepare('SELECT * FROM observation_context').all() };
+        reader.exec('COMMIT'); return result;
+      } catch (error) { if (reader.isTransaction) reader.exec('ROLLBACK'); throw error; }
+      finally { reader.close(); }
+    }
+    function queriedHeights(from: number) {
+      return calls.slice(from).filter(call => call.method === 'eth_getLogs').map(call => {
+        const filter = call.params?.[0] as { fromBlock: string; toBlock: string };
+        assert.equal(filter.toBlock, filter.fromBlock); return Number(BigInt(filter.fromBlock));
+      });
+    }
+    async function verifyIndependentState() {
+      assert.equal(financialSnapshot(), financialBefore);
+      assert.equal(financial!.db.prepare('SELECT total_changes() AS n').get()!.n, financialChanges);
+      assert.equal(financial!.get(accepted.row.id)!.status, 'queued'); assert.equal(financial!.list().length, 1);
+      assert.equal(financial!.journals().length, 0); assert.equal(financial!.events().length, 1);
+      assert.equal(await rpc(chain!.provider.getBlockNumber()), target + 1);
+      assert.equal(await rpc(chain!.token.balanceOf(chain!.payer.address)), payerBalance - 3000000n);
+      assert.equal(await rpc(chain!.token.balanceOf(chain!.payee.address)), payeeBalance + 3000000n);
+      assert.equal(await rpc(chain!.router.nonces(chain!.payer.address)), 2n);
+      assert.deepEqual(await Promise.all([chain!.admin, chain!.relayer, chain!.payer].map(wallet =>
+        rpc(chain!.provider.getTransactionCount(wallet.address, 'latest')))), nativeNonces);
+    }
+    const primed = report(await finish(start(String(target))));
+    assert.equal(primed.fromBlock, 0); assert.equal(primed.nextBlock, target);
+    assert.equal(primed.indexedBlocks, target); assert.equal(primed.indexedEvents, 0);
+    const prefix = captureCommitted(), previous = await rpc(chain.provider.getBlock(target - 1)); assert.ok(previous?.hash);
+    assert.deepEqual({ ...prefix.checkpoint }, { number: target - 1, hash: previous.hash.toLowerCase() });
+    assert.equal(prefix.blocks.length, target); assert.equal(prefix.events.length, 0);
+    assert.deepEqual(prefix.blocks.map(block => block.number), Array.from({ length: target }, (_, index) => index));
+    assert.ok(prefix.blocks.every(block => block.event_count === 0));
+    await verifyIndependentState();
+    holdLogs = true;
+    const failedStart = calls.length, inFlight = start();
+    await within(entered, 20000, 'Actual CLI entering its target log-response boundary');
+    assert.equal(heldReplies, 1); assert.equal(inFlight.closed, false);
+    assert.equal(captureCommitted().snapshot, prefix.snapshot);
+    assert.deepEqual(queriedHeights(failedStart), [target]);
+    await verifyIndependentState();
+    // Only this fixture changes the development chain. Reuse the exact signed
+    // transaction at the same native nonce and height on the replacement branch.
+    assert.equal(await rpc(chain.provider.send('evm_revert', [snapshot])), true);
+    assert.equal(await rpc(chain.provider.getBlockNumber()), target - 1);
+    await rpc(chain.provider.send('evm_increaseTime', [5]));
+    assert.equal(await rpc(chain.provider.send('eth_sendRawTransaction', [raw])), txHash);
+    const replacement = await rpc(chain.provider.getTransactionReceipt(txHash)); assert.ok(replacement?.status === 1);
+    assert.equal(replacement.blockNumber, target); assert.notEqual(replacement.blockHash, oldReceipt.blockHash);
+    assert.deepEqual(settlementLogs(replacement).map(log => ({ index: log.index, topics: [...log.topics], data: log.data })),
+      oldLogs.map(log => ({ index: log.index, topics: [...log.topics], data: log.data })));
+    assert.equal((await rpc(chain.provider.getBlock(target)))!.parentHash, previous.hash);
+    await rpc(chain.provider.send('evm_mine', []));
+    await verifyIndependentState();
+    released = true; release();
+    const failed = await finish(inFlight, 1);
+    assert.equal(failed.output.stdout, '');
+    assert.deepEqual(failed.output.stderr.split(/\r?\n/).filter(line => line.startsWith('Event indexing stopped:')),
+      ['Event indexing stopped: indexed checkpoint is no longer canonical; retained observations need review']);
+    assert.deepEqual(evidence, [
+      { kind: 'header', hash: oldReceipt.blockHash.toLowerCase(), status: 200, afterRelease: false },
+      { kind: 'logs', hash: oldReceipt.blockHash.toLowerCase(), status: 200, afterRelease: false },
+      { kind: 'header', hash: replacement.blockHash.toLowerCase(), status: 200, afterRelease: true }
+    ]);
+    assert.equal(captureCommitted().snapshot, prefix.snapshot, 'Refusal must retain the exact prefix before any recovery writer opens');
+    await verifyIndependentState();
+    const recoveryStart = calls.length, recovered = report(await finish(start()));
+    assert.equal(recovered.fromBlock, target); assert.equal(recovered.nextBlock, target + 1);
+    assert.equal(recovered.indexedBlocks, 1); assert.equal(recovered.indexedEvents, 2);
+    assert.deepEqual(recovered.checkpoint, { number: target, hash: replacement.blockHash.toLowerCase() });
+    assert.deepEqual(queriedHeights(recoveryStart), [target]);
+    const retained = captureCommitted(), logs = settlementLogs(replacement);
+    assert.equal(retained.blocks.length, target + 1); assert.equal(retained.events.length, 2);
+    assert.deepEqual(retained.blocks.slice(0, target), prefix.blocks); assert.deepEqual(retained.context, prefix.context);
+    assert.equal(retained.blocks[target].hash, replacement.blockHash.toLowerCase()); assert.equal(retained.blocks[target].event_count, 2);
+    const expectedEvents = logs.map((log, index) => ({ block_number: target, block_hash: replacement.blockHash.toLowerCase(),
+      transaction_hash: txHash.toLowerCase(), transaction_index: replacement.index, log_index: log.index,
+      payment_id: payments[index].paymentId, payer: payments[index].payer.toLowerCase(), payee: payments[index].payee.toLowerCase(),
+      token: payments[index].token.toLowerCase(), amount: payments[index].amount, nonce: payments[index].nonce,
+      topics: log.topics.map(item => item.toLowerCase()), data: log.data.toLowerCase() }));
+    assert.deepEqual(retained.events.map(event => ({ ...event, topics: JSON.parse(String(event.topics)) })), expectedEvents);
+    assert.equal(new Set(retained.events.map(event => event.transaction_hash)).size, 1);
+    assert.equal(new Set(retained.events.map(event => event.log_index)).size, 2);
+    await verifyIndependentState();
+    const repeatStart = calls.length, repeated = report(await finish(start()));
+    assert.equal(repeated.fromBlock, target + 1); assert.equal(repeated.nextBlock, target + 1);
+    assert.equal(repeated.indexedBlocks, 0); assert.equal(repeated.indexedEvents, 0);
+    assert.deepEqual(repeated.checkpoint, recovered.checkpoint); assert.deepEqual(queriedHeights(repeatStart), []);
+    assert.equal(captureCommitted().snapshot, retained.snapshot); assert.equal(heldReplies, 1);
+    assert.equal(new Set(children.map(child => child.child.pid)).size, 4); assert.ok(children.every(child => child.closed));
+    assert.equal(calls.some(call => call.method === 'eth_sendRawTransaction' || call.method === 'eth_sendTransaction'), false);
+    await verifyIndependentState();
+    t.diagnostic(JSON.stringify({ actualCliLifetimes: children.length, faultKills: 0, targetBlock: target,
+      sameTransactionOnBothBranches: true, replacedBlockHashesDiffer: true, heldGenuineLogReplies: heldReplies,
+      targetEvidenceHttpStatuses: evidence.slice(0, 3).map(item => item.status), postLogCanonicalReread: true,
+      retainedPrefixBlocks: prefix.blocks.length, refusedCheckpoint: target - 1, refusedTargetBlocks: 0, refusedTargetEvents: 0,
+      resumedFromBlock: recovered.fromBlock, recoveredBlocks: 1, recoveredEvents: 2,
+      repeatedAddedBlocks: 0, repeatedAddedEvents: 0, retainedFinancialQueuedRecords: 1,
+      financialProjectionUnchanged: true, parentTotalChangesUnchanged: true, indexerNativeNonceUnchanged: true }));
+    completed = true;
+  } finally {
+    cleaning = true; release(); const failures: unknown[] = [];
+    async function cleanup(action: () => unknown) { try { await action(); } catch (error) { failures.push(error); } }
+    for (const child of children) await cleanup(() => stopChild(child));
+    await cleanup(() => within(Promise.all(children.map(child => child.exit)), 6000, 'Every in-flight reorganization child close'));
+    await cleanup(() => financial?.close());
+    await cleanup(() => { relay?.closeAllConnections(); return relay?.listening
+      ? within(new Promise<void>((done, fail) => relay!.close(error => error ? fail(error) : done())), 8000, 'Reorganization relay close')
+      : Promise.resolve(); });
+    await cleanup(() => within<unknown>(startup ?? Promise.resolve(), 8000, 'Reorganization chain startup cleanup'));
+    await cleanup(() => within(chain?.close() ?? Promise.resolve(), 8000, 'Reorganization chain close'));
+    await cleanup(() => within(Promise.allSettled([...requests]), 8000, 'Reorganization request cleanup'));
+    if (directory && completed && failures.length === 0) await cleanup(() => {
+      assert.ok(children.every(child => child.closed));
+      const absolute = realpathSync(directory!);
+      assert.equal(dirname(absolute), realpathSync(workRoot));
+      assert.equal(dirname(resolve(directory!)), workRoot); assert.ok(basename(absolute).startsWith(scratchPrefix));
+      rmSync(absolute, { recursive: true, force: true });
+    });
+    if (failures.length) throw new AggregateError(failures, 'In-flight reorganization native cleanup failed');
+  }
+});

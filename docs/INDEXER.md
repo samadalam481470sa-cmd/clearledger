@@ -72,6 +72,14 @@ A separate native development-EVM control now interrupts the actual one-shot CLI
 
 The preload has no production switch, uses only fixed task-owned sibling files and emits an explicit public witness. Parent chain/provider survival, physical WAL flush/power loss, arbitrary timing and an observer crash on Besu remain outside this native control.
 
+## Actual CLI in-flight block replacement control
+
+A separate native development-EVM control now holds a genuine HTTP 200 log response after the actual CLI captures its target block header. While that response is held, a real snapshot revert and exact signed-transaction reinclusion replace the target block at the same height. Returning the original old-branch log bytes forces the same CLI to obtain a fresh contradictory header before append. It must exit naturally with the fixed reorganization diagnostic and retain the complete prior observation projection before a replacement writer opens.
+
+Normal restart begins at that rejected height and records the replacement branch's two same-transaction events once. A fourth caught-up invocation adds no block/event rows or log query. The queued signed financial record, its complete logical projection, parent write count and mined native nonces remain unchanged around the observer phases. The fixture's direct revert/reinclusion is distinct from the observer, whose relay receives no transaction-send calls.
+
+This verifies an existing guard without changing production behavior or adding automatic repair. The retained checkpoint stays canonical; the uncommitted target changes during its log request. Surviving parent chain/providers, one development host, a bounded handshake and trusted RPC consistency remain explicit limits. [Actual measurements, source-bound CI and limits](../STATUS.md#actual-observer-cli-in-flight-block-replacement).
+
 ## Actual CLI duplicate-log refusal control
 
 A separate native development-EVM control returns HTTP 200 with one genuine settlement log duplicated in a two-event block. A parent formatting probe proves ethers preserves the duplicate, and the actual first CLI separately receives the poisoned reply. It exits with the fixed invalid-evidence diagnostic after retaining only the clean block prefix, without a target block/event commit. A healed actual CLI resumes at the exact rejected height and commits both same-transaction observations once; a caught-up third invocation makes no log query and adds no blocks/events or logical observation changes. Fresh read-only financial snapshots, the parent write count and mined native nonces remain unchanged.
