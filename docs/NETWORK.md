@@ -117,6 +117,16 @@ Local strict typecheck, the extracted actual-CLI native case and all 18 network 
 
 This checks three known API settlements against trusted RPC observations. It does not prove independent chain completeness, batching/reorganization behavior on Besu, prolonged operation or independent-host reliability. Native batching and checkpoint-replacement controls remain documented in the [observer guide](INDEXER.md).
 
+## Stored-journal comparison acceptance
+
+After the final observer pass, a seventeenth check runs `scripts/compare-observation.ts` three times against the real acceptance ledger and retained observation file: once for each of the two EOA settlements and once for the settled wallet payment. The failed revoked payment is excluded because it has no journal. Each subprocess uses the shared native-test launcher with bounded capture/exit and a restricted environment containing no actual RPC URL, signer key or API token. The existing 600-second script and 15-minute job limits remain.
+
+Every process must finish naturally with exit zero and emit exactly one complete public report. The expected report is built from the accepted public payment, journal inclusion and previously receipt-validated observer snapshot, rather than the comparator implementation. The driver checks version/scope, record ID/status, context, captured boundary/checkpoint, recorded block, all public transfer/inclusion fields, transaction/log positions and an empty difference list. Assertions use fixed diagnostics, and raw child stderr is never copied to network logs.
+
+Fresh read-only transactions capture full logical projections of both databases around each command. Separate persistent read-only watchers detect changed database write versions, while the financial parent's write count and mined relayer nonce must remain unchanged. These witnesses do not open a writable Store or claim a joint atomic snapshot across independent writers. All comparison children and read-only connections have owned cleanup; unconfirmed closure retains files and prevents validator restoration. The workflow also watches the new shared launcher.
+
+The three comparisons occur after wallet revocation. A stored match therefore demonstrates public saved-evidence agreement and does not establish current wallet authorization, current canonical chain truth, independent completeness or financial repair. The parent driver performs separate chain checks; the offline command receives no real RPC/signer configuration. [Source-bound verification and measured limits](../STATUS.md#live-besu-journal-observation-comparison).
+
 ## Earlier manual fixture-worker evidence
 
 Source `e4941074faf23d20bdc86f5d7972f66310e89296` passed all 12 acceptance checks in 366,063 ms, including this SIGKILL/reopen sequence and the later contract-wallet scenario. All 15 job steps passed; final reconciliation was 3/0 with all four heads at height 45. [Verified run](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/44678809244) · [Detailed evidence](../STATUS.md#file-backed-besu-fixture-worker-crash-recovery).

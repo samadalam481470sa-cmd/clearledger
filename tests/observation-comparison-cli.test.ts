@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { comparisonProject, databaseDigest, totalChanges, withComparisonFixture } from './fixtures/observation-comparison.ts';
+import { databaseDigest, totalChanges, withComparisonFixture } from './fixtures/observation-comparison.ts';
+import { startObservationComparison, stopObservationComparison,
+  type ComparisonCliHandle as Child } from './fixtures/observation-comparison-cli.ts';
 
-interface Child { process: ChildProcess; closed: boolean; exit: Promise<{ code: number | null; signal: NodeJS.Signals | null }> }
 async function within<T>(pending: Promise<T>, timeout: number) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try { return await Promise.race([pending, new Promise<never>((_, reject) => {
@@ -14,31 +14,12 @@ async function within<T>(pending: Promise<T>, timeout: number) {
   })]); } finally { clearTimeout(timer); }
 }
 async function stop(children: Child[]) {
-  for (const child of children) {
-    if (!child.closed && child.process.exitCode === null && child.process.signalCode === null) child.process.kill('SIGKILL');
-    await within(child.exit, 6000);
-  }
+  for (const child of children) await stopObservationComparison(child);
 }
 async function run(children: Child[], directory: string, args: string[], extra: Record<string, string> = {}) {
-  const processChild = spawn(process.execPath, ['--import', 'tsx', 'scripts/compare-observation.ts', ...args], {
-    cwd: comparisonProject, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot ?? process.env.SYSTEMROOT,
-      TSX_DISABLE_CACHE: '1', TMP: directory, TEMP: directory, TMPDIR: directory,
-      RELAYER_PRIVATE_KEY: 'unused-comparison-signer-canary', API_KEY: 'unused-comparison-api-canary', ...extra }
-  });
-  let handle!: Child, stdout = '', stderr = '', overflow = false, spawnFailed = false;
-  const exit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(done => {
-    processChild.once('close', (code, signal) => { handle.closed = true; done({ code, signal }); });
-  });
-  handle = { process: processChild, closed: false, exit }; children.push(handle);
-  processChild.once('error', () => { spawnFailed = true; });
-  for (const [stream, field] of [[processChild.stdout!, 'stdout'], [processChild.stderr!, 'stderr']] as const) {
-    stream.setEncoding('utf8'); stream.on('data', (chunk: string) => {
-      if ((field === 'stdout' ? stdout.length : stderr.length) + chunk.length > 32768) { overflow = true; return; }
-      if (field === 'stdout') stdout += chunk; else stderr += chunk;
-    });
-  }
-  const result = await within(exit, 25000);
+  const handle = startObservationComparison(args, directory, child => children.push(child), extra);
+  const result = await within(handle.exit, 25000);
+  const { stdout, stderr, overflow, spawnFailed } = handle.output;
   assert.equal(handle.closed, true); assert.equal(spawnFailed, false); assert.equal(overflow, false); assert.equal(result.signal, null);
   for (const secret of ['unused-comparison-signer-canary', 'unused-comparison-api-canary', 'private-comparison-rpc-canary'])
     assert.ok(!(stdout + stderr).includes(secret));

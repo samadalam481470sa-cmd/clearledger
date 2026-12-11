@@ -4,7 +4,8 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { ContractFactory, Wallet, id, keccak256, parseEther, parseUnits, Transaction, type JsonRpcProvider } from 'ethers';
 import { createRpcProvider } from '../src/rpc.ts';
 import { deploy } from '../src/chain.ts';
@@ -22,6 +23,8 @@ import { compileTestWallet } from '../tests/fixtures/compile-wallet.ts';
 import { startCli, type CliHandle } from '../tests/fixtures/cli-server.ts';
 import { createMinedReceiptGateProxy } from '../tests/fixtures/mined-receipt-gate.ts';
 import { startEventIndexer, stopEventIndexer, type IndexerCliHandle } from '../tests/fixtures/event-indexer-cli.ts';
+import { startObservationComparison, stopObservationComparison, type ComparisonCliHandle } from '../tests/fixtures/observation-comparison-cli.ts';
+import type { ObservationComparisonReport } from '../src/observation-comparison.ts';
 
 const CHAIN_ID = 20261024;
 const COMPOSE_FILE = resolve('network/compose.yaml');
@@ -99,6 +102,30 @@ function observationSnapshot(path: string, context: ObservationContext): Observa
   } finally { observations.close(); }
 }
 
+/** Logical evidence only; no writable Store is opened around a read-only command. */
+function readOnlyDatabaseSnapshot(path: string): string {
+  const db = new DatabaseSync(path, { readOnly: true });
+  const encode = (value: unknown) => JSON.stringify(value, (_, item) =>
+    typeof item === 'bigint' ? { sqliteInteger: item.toString() } : item);
+  const rows = (sql: string) => {
+    const query = db.prepare(sql); query.setReadBigInts(true); return query.all();
+  };
+  try {
+    db.exec('BEGIN');
+    const schema = rows('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name');
+    const data = rows("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").map(table => {
+      const name = String(table.name), quoted = '"' + name.replaceAll('"', '""') + '"';
+      return { name, rows: rows('SELECT * FROM ' + quoted).map(encode).sort() };
+    });
+    const markers = { application: rows('PRAGMA application_id'), version: rows('PRAGMA user_version') };
+    db.exec('COMMIT');
+    return createHash('sha256').update(encode({ schema, data, markers })).digest('hex');
+  } catch (error) {
+    if (db.isTransaction) { try { db.exec('ROLLBACK'); } catch { /* Keep the original fixed acceptance failure. */ } }
+    throw error;
+  } finally { db.close(); }
+}
+
 function eventIndexReport(handle: IndexerCliHandle): EventIndexReport {
   assert.ok(handle.closed && !handle.output.spawnFailed && !handle.output.overflow,
     'Observer must close successfully without a startup or output-limit failure');
@@ -158,6 +185,8 @@ export async function verifyNetwork() {
   const cliHandles: CliHandle[] = [];
   const closedCliHandles = new Set<CliHandle>();
   const indexerHandles: IndexerCliHandle[] = [];
+  const comparisonHandles: ComparisonCliHandle[] = [];
+  const comparisonReaders: DatabaseSync[] = [];
   let observer: DatabaseSync | undefined;
   let receiptProxy: Awaited<ReturnType<typeof createMinedReceiptGateProxy>> | undefined;
 
@@ -1035,18 +1064,106 @@ export async function verifyNetwork() {
       originalEoaEventsRetained: true, contractWalletEventObserved: true, repeatedEventsRetained: true,
       receiptAndJournalProvenanceVerified: true, checkpointRetainedAfterClose: true,
       financialProjectionUnchanged: true, parentTotalChangesUnchanged: true, minedRelayerNonceUnchanged: true }));
+    phase = 'stored journal and observation comparison';
+    const comparisonFinancialReader = new DatabaseSync(ledgerPath, { readOnly: true });
+    comparisonReaders.push(comparisonFinancialReader);
+    const comparisonObservationReader = new DatabaseSync(observationPath, { readOnly: true });
+    comparisonReaders.push(comparisonObservationReader);
+    const comparisonVersions = () => comparisonReaders.map(db => {
+      const query = db.prepare('PRAGMA data_version'); query.setReadBigInts(true);
+      return query.get()!.data_version;
+    });
+    const comparisonSnapshots = () => [readOnlyDatabaseSnapshot(ledgerPath), readOnlyDatabaseSnapshot(observationPath)];
+    const comparisonBefore = comparisonSnapshots(), versionsBefore = comparisonVersions();
+    const comparisonChanges = store.db.prepare('SELECT total_changes() AS count').get()!.count;
+    const comparisonNonce = await bounded(phase, () => provider.getTransactionCount(relayer.address, 'latest'), 10000);
+    const comparisonReports: ObservationComparisonReport[] = [];
+    for (const { payment: acceptedPayment, row } of allObservations) {
+      assert.equal(row.status, 'settled', 'Only the three journaled settlements are comparison candidates');
+      const event = repeatedObservation.snapshot.events.find(item =>
+        item.payer === acceptedPayment.payer.toLowerCase() && item.paymentId === acceptedPayment.paymentId.toLowerCase());
+      const recordedBlock = repeatedObservation.snapshot.blocks.find(block => block.number === row.block_number);
+      assert.ok(event && recordedBlock && row.tx_hash && row.block_hash && row.block_number !== null,
+        'Each comparison needs independently receipt-validated observation and journal provenance');
+      const expectedSettlement = {
+        paymentId: acceptedPayment.paymentId.toLowerCase(), payer: acceptedPayment.payer.toLowerCase(),
+        payee: acceptedPayment.payee.toLowerCase(), token: acceptedPayment.token.toLowerCase(),
+        amount: acceptedPayment.amount, nonce: acceptedPayment.nonce,
+        transactionHash: row.tx_hash.toLowerCase(), blockNumber: row.block_number, blockHash: row.block_hash.toLowerCase()
+      };
+      const expectedReport: ObservationComparisonReport = {
+        version: 1, scope: 'stored-public-evidence', outcome: 'match', recordId: row.id, paymentStatus: 'settled',
+        context: { chainId: CHAIN_ID, genesisHash: observationContext.genesisHash, router: observationContext.router },
+        boundary: { startBlock: 0, confirmations: 2, checkpoint: repeatedObservation.snapshot.checkpoint, position: 'within-boundary' },
+        recordedBlock: { ...recordedBlock }, journal: expectedSettlement,
+        observation: { ...expectedSettlement, transactionIndex: event.transactionIndex, logIndex: event.logIndex }, differences: []
+      };
+      let handle!: ComparisonCliHandle;
+      const exit = await bounded(phase, () => {
+        // No actual RPC URL, signer or API credential is supplied to this offline command.
+        handle = startObservationComparison([ledgerPath, observationPath, row.id], ledgerDirectory,
+          child => { comparisonHandles.push(child); });
+        return handle.exit;
+      }, 25000);
+      assert.ok(handle.closed && exit.code === 0 && exit.signal === null &&
+        !handle.output.spawnFailed && !handle.output.overflow, 'Comparison must complete naturally before cleanup');
+      assert.ok(handle.process.pid && handle.process.pid !== process.pid &&
+        comparisonHandles.every(other => other === handle || other.process.pid !== handle.process.pid),
+      'Each comparison must use a distinct registered child');
+      assert.equal(handle.output.stdout.trim().split(/\r?\n/).length, 1, 'Comparison must emit one public report');
+      for (const marker of ['unused-comparison-signer-canary', 'unused-comparison-api-canary', ledgerDirectory])
+        assert.ok(!(handle.output.stdout + handle.output.stderr).includes(marker), 'Comparison diagnostics must omit private configuration');
+      const report = JSON.parse(handle.output.stdout) as ObservationComparisonReport;
+      assert.ok(isDeepStrictEqual(report, expectedReport), 'Comparison report must equal the independently verified public evidence');
+      sameEvidence(comparisonSnapshots(), comparisonBefore, 'Comparison must preserve both full logical database projections');
+      assert.ok(isDeepStrictEqual(comparisonVersions(), versionsBefore),
+        'Comparison must not commit through another database connection');
+      assert.equal(store.db.prepare('SELECT total_changes() AS count').get()!.count, comparisonChanges,
+        'Comparison must preserve the parent financial write count');
+      assert.equal(await bounded(phase, () => provider.getTransactionCount(relayer.address, 'latest'), 10000), comparisonNonce,
+        'Comparison must preserve the mined relayer nonce');
+      comparisonReports.push(report);
+    }
+    console.log(JSON.stringify({ check: 'stored-journal-observation-comparison',
+      actualCliLifetimes: comparisonHandles.length, naturalExitCodes: comparisonHandles.map(() => 0),
+      comparisonPids: comparisonHandles.map(handle => handle.process.pid), outcomes: comparisonReports.map(report => report.outcome),
+      financialStatuses: comparisonReports.map(report => report.paymentStatus),
+      comparedRecords: comparisonReports.map(report => ({ recordId: report.recordId, scope: report.scope,
+        amount: report.journal.amount, transactionHash: report.journal.transactionHash,
+        blockNumber: report.journal.blockNumber, transactionIndex: report.observation!.transactionIndex,
+        logIndex: report.observation!.logIndex })),
+      eoaRecords: 2, contractWalletRecords: 1, walletPolicyRevokedBeforeComparison: true,
+      recordedCheckpoint: repeatedObservation.snapshot.checkpoint, financialProjectionUnchanged: true,
+      observationProjectionUnchanged: true, databaseDataVersionsUnchanged: true, parentTotalChangesUnchanged: true,
+      minedRelayerNonceUnchanged: true, actualRpcOrSignerCredentialsProvided: false }));
     console.log(JSON.stringify({ result: 'passed', elapsedMs: Date.now() - started,
       checks: ['four-validator-agreement', 'signed-settlement', 'one-validator-failure',
         'two-validator-quorum-loss', 'rpc-cli-repeated-crash', 'quorum-restoration', 'rpc-cli-inclusion-crash',
         'rpc-cli-finalization-crash', 'rpc-cli-crash-recovery',
         'post-quorum-settlement', 'validator-recovery',
         'erc1271-quorum-loss', 'erc1271-settlement', 'erc1271-quorum-recovery', 'erc1271-revocation',
-        'settlement-event-observer'] }));
+        'settlement-event-observer', 'stored-journal-observation-comparison'] }));
   } catch (error) {
     // Avoid dumping transaction arguments, generated keys, or wallet objects into CI logs.
     const reason = error instanceof AcceptanceFailure || error instanceof QuorumObservationError ? ' (' + error.message + ')' : '';
     throw new Error('Besu acceptance failed during ' + phase + reason + '; inspect the validator logs');
   } finally {
+    for (const handle of comparisonHandles) {
+      try { await stopObservationComparison(handle); }
+      catch {
+        console.error('Cleanup could not confirm comparison process termination; databases retained');
+        process.exitCode = 1;
+        handle.process.unref(); handle.process.stdout?.destroy(); handle.process.stderr?.destroy();
+      }
+    }
+    let comparisonReadersClosed = true;
+    for (const db of comparisonReaders) {
+      try { db.close(); }
+      catch {
+        comparisonReadersClosed = false; process.exitCode = 1;
+        console.error('Cleanup could not close comparison read observers; databases retained');
+      }
+    }
     for (const handle of indexerHandles) {
       try { await stopEventIndexer(handle); }
       catch {
@@ -1075,7 +1192,8 @@ export async function verifyNetwork() {
     }
     try { closeObserver(); }
     catch { console.error('Cleanup could not close the read-only ledger observer; ledger retained'); process.exitCode = 1; }
-    if (indexerHandles.some(handle => !handle.closed) ||
+    if (comparisonHandles.some(handle => !handle.closed) || !comparisonReadersClosed ||
+      indexerHandles.some(handle => !handle.closed) ||
       cliHandles.some(handle => !closedCliHandles.has(handle)) || !receiptProxyClosed) {
       // An unconfirmed autonomous writer must not regain quorum against the retained ledger.
       console.error('Cleanup skipped validator restoration because child or receipt proxy closure is unconfirmed; databases retained');

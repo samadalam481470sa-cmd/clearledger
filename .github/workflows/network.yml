@@ -19,6 +19,7 @@ on:
       - shared/**
       - tests/fixtures/cli-server.ts
       - tests/fixtures/event-indexer-cli.ts
+      - tests/fixtures/observation-comparison-cli.ts
       - tests/fixtures/mined-receipt-gate.ts
       - tests/fixtures/finalize-commit-gate.js
       - tests/fixtures/compile-wallet.ts
