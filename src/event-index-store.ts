@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path';
+import { getAddress, ZeroAddress } from 'ethers';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import {
   MAX_EVENTS_PER_BLOCK, MAX_INDEXED_BLOCK, normalizeIndexedBlock,
@@ -61,6 +62,129 @@ function eventIdentity(event: ObservedSettlement) {
     event.paymentId, event.payer, event.payee, event.token, event.amount, event.nonce, event.topics, event.data];
 }
 
+
+function observationRows(db: DatabaseSync, sql: string, parameters: SQLInputValue[] = []): Record<string, unknown>[] {
+  const statement = db.prepare(sql); statement.setReadBigInts(true);
+  return statement.all(...parameters);
+}
+function recognizeObservationSchema(db: DatabaseSync): boolean {
+  const objects = observationRows(db,
+    "SELECT type,name,sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' ORDER BY name LIMIT 5");
+  if (objects.length === 0) {
+    if (observationRows(db, 'PRAGMA application_id')[0].application_id !== 0n ||
+      observationRows(db, 'PRAGMA user_version')[0].user_version !== 0n) throw new EventObservationStoreError();
+    return true;
+  }
+  if (objects.length !== Object.keys(definitions).length || objects.some(row =>
+    row.type !== 'table' || typeof row.name !== 'string' || !Object.hasOwn(definitions, row.name) ||
+    typeof row.sql !== 'string' || canonicalSql(row.sql) !== canonicalSql(definitions[row.name as keyof typeof definitions])))
+    throw new EventObservationStoreError();
+  return false;
+}
+function storedObservationContext(db: DatabaseSync): ObservationContext {
+  const rows = observationRows(db, 'SELECT * FROM observation_context LIMIT 2');
+  if (rows.length !== 1 || rows[0].singleton !== 1n || rows[0].version !== 1n) throw new EventObservationStoreError();
+  const row = rows[0];
+  const value = normalizeObservationContext({ chainId: integer(row.chain_id, Number.MAX_SAFE_INTEGER),
+    genesisHash: row.genesis_hash, router: row.router, startBlock: integer(row.start_block),
+    confirmations: integer(row.confirmations, 1024) } as ObservationContext);
+  if (value.genesisHash !== row.genesis_hash || value.router !== row.router) throw new EventObservationStoreError();
+  return value;
+}
+function storedObservationCheckpoint(db: DatabaseSync, context: ObservationContext): Checkpoint | null {
+  const rows = observationRows(db, 'SELECT * FROM observation_checkpoint LIMIT 2');
+  if (rows.length !== 1 || rows[0].singleton !== 1n) throw new EventObservationStoreError();
+  const row = rows[0], latest = observationRows(db, 'SELECT number,hash FROM observed_blocks ORDER BY number DESC LIMIT 1')[0];
+  if (row.number === null && row.hash === null) {
+    if (latest || observationRows(db, 'SELECT 1 FROM observed_events LIMIT 1').length) throw new EventObservationStoreError();
+    return null;
+  }
+  const number = integer(row.number);
+  if (number < context.startBlock || !hash(row.hash) || !latest || latest.number !== row.number || latest.hash !== row.hash)
+    throw new EventObservationStoreError();
+  return { number, hash: row.hash };
+}
+function observationFromRow(row: Record<string, unknown>): ObservedSettlement {
+  return normalizeObservedSettlement({ blockNumber: integer(row.block_number), blockHash: row.block_hash,
+    transactionHash: row.transaction_hash, transactionIndex: integer(row.transaction_index, Number.MAX_SAFE_INTEGER),
+    logIndex: integer(row.log_index, Number.MAX_SAFE_INTEGER), paymentId: row.payment_id,
+    payer: row.payer, payee: row.payee, token: row.token, amount: row.amount, nonce: row.nonce,
+    topics: JSON.parse(String(row.topics)), data: row.data } as ObservedSettlement);
+}
+function validateBlockEvents(block: IndexedBlock, events: readonly ObservedSettlement[]): void {
+  const positions = new Map<number, string>(), transactions = new Map<string, number>();
+  events.forEach((event, index) => {
+    if (event.blockNumber !== block.number || event.blockHash !== block.hash ||
+      (index > 0 && (event.logIndex <= events[index - 1].logIndex || event.transactionIndex < events[index - 1].transactionIndex)) ||
+      (positions.has(event.transactionIndex) && positions.get(event.transactionIndex) !== event.transactionHash) ||
+      (transactions.has(event.transactionHash) && transactions.get(event.transactionHash) !== event.transactionIndex)) throw new Error();
+    positions.set(event.transactionIndex, event.transactionHash); transactions.set(event.transactionHash, event.transactionIndex);
+  });
+}
+function readObservedHeader(db: DatabaseSync, context: ObservationContext, checkpoint: Checkpoint | null, number: number) {
+  const rows = observationRows(db, 'SELECT * FROM observed_blocks WHERE number=? LIMIT 2', [number]);
+  if (rows.length === 0) return null;
+  if (rows.length !== 1 || checkpoint === null || number < context.startBlock || number > checkpoint.number)
+    throw new EventObservationStoreError();
+  const row = rows[0], header = normalizeIndexedBlock({
+    number: integer(row.number), hash: row.hash, parentHash: row.parent_hash
+  });
+  if (header.number !== number || (number === 0 && header.hash !== context.genesisHash))
+    throw new EventObservationStoreError();
+  return { header, eventCount: integer(row.event_count, MAX_EVENTS_PER_BLOCK) };
+}
+
+export interface ObservationRecordRead {
+  context: ObservationContext;
+  checkpoint: Checkpoint | null;
+  recordedBlock: null | { header: IndexedBlock; eventCount: number; events: ObservedSettlement[] };
+  observation: ObservedSettlement | null;
+}
+
+/** Read one stored identity/block inside the caller's snapshot; never initialize or repair storage. */
+export function readObservationRecord(db: DatabaseSync, identity: { payer: string; paymentId: string },
+  recordedBlockNumber: number): ObservationRecordRead {
+  try {
+    if (!db.isTransaction || !Number.isSafeInteger(recordedBlockNumber) ||
+      recordedBlockNumber < 0 || recordedBlockNumber > MAX_INDEXED_BLOCK ||
+      !identity || typeof identity.payer !== 'string' || typeof identity.paymentId !== 'string')
+      throw new EventObservationStoreError();
+    const payer = getAddress(identity.payer).toLowerCase(), paymentId = identity.paymentId.toLowerCase();
+    if (payer === ZeroAddress || !hash(paymentId) || recognizeObservationSchema(db)) throw new EventObservationStoreError();
+    const context = storedObservationContext(db), checkpoint = storedObservationCheckpoint(db, context);
+    const captured = readObservedHeader(db, context, checkpoint, recordedBlockNumber);
+    let recordedBlock: ObservationRecordRead['recordedBlock'] = null;
+    if (captured) {
+      const rows = observationRows(db,
+        'SELECT * FROM observed_events WHERE block_number=? ORDER BY log_index LIMIT 10001', [recordedBlockNumber]);
+      if (rows.length > MAX_EVENTS_PER_BLOCK || rows.length !== captured.eventCount) throw new EventObservationStoreError();
+      const events = rows.map(row => {
+        const event = observationFromRow(row);
+        // Native observation writes use canonical identity keys, preserving the indexed lookup.
+        if (event.payer !== row.payer || event.paymentId !== row.payment_id) throw new EventObservationStoreError();
+        return event;
+      });
+      validateBlockEvents(captured.header, events);
+      recordedBlock = { ...captured, events };
+    }
+    const rows = observationRows(db,
+      'SELECT * FROM observed_events WHERE payer=? AND payment_id=? LIMIT 2', [payer, paymentId]);
+    if (rows.length > 1) throw new EventObservationStoreError();
+    const observation = rows.length ? observationFromRow(rows[0]) : null;
+    if (observation) {
+      if (observation.payer !== payer || observation.paymentId !== paymentId) throw new EventObservationStoreError();
+      const header = readObservedHeader(db, context, checkpoint, observation.blockNumber);
+      if (!header || header.header.hash !== observation.blockHash || header.eventCount === 0) throw new EventObservationStoreError();
+      if (observation.blockNumber === recordedBlockNumber && (!recordedBlock ||
+        !recordedBlock.events.some(event => equal(eventIdentity(event), eventIdentity(observation)))))
+        throw new EventObservationStoreError();
+    } else if (recordedBlock?.events.some(event => event.payer === payer && event.paymentId === paymentId)) {
+      throw new EventObservationStoreError();
+    }
+    return { context, checkpoint, recordedBlock, observation };
+  } catch { throw new EventObservationStoreError(); }
+}
+
 /** Append-only RPC observations; deliberately independent of the financial Store. */
 export class EventObservationStore {
   readonly db: DatabaseSync;
@@ -106,64 +230,32 @@ export class EventObservationStore {
   }
   private rows(sql: string, parameters: SQLInputValue[] = []): Record<string, unknown>[] {
     this.assertOpen();
-    const statement = this.db.prepare(sql); statement.setReadBigInts(true);
-    return statement.all(...parameters);
+    return observationRows(this.db, sql, parameters);
   }
   private recognized() {
-    const objects = this.rows("SELECT type,name,sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' ORDER BY name");
-    if (objects.length === 0) {
-      // A table-free database can still belong to another application or
-      // migration. Refuse its markers before initialization changes anything.
-      if (this.rows('PRAGMA application_id')[0].application_id !== 0n ||
-        this.rows('PRAGMA user_version')[0].user_version !== 0n) throw new EventObservationStoreError();
-      return true;
-    }
-    if (objects.length !== Object.keys(definitions).length || objects.some(row =>
-      row.type !== 'table' || typeof row.name !== 'string' || !Object.hasOwn(definitions, row.name) ||
-      typeof row.sql !== 'string' || canonicalSql(row.sql) !== canonicalSql(definitions[row.name as keyof typeof definitions])))
-      throw new EventObservationStoreError();
-    return false;
+    this.assertOpen();
+    return recognizeObservationSchema(this.db);
   }
 
   context(): ObservationContext {
     try {
-      const rows = this.rows('SELECT * FROM observation_context');
-      if (rows.length !== 1 || rows[0].singleton !== 1n || rows[0].version !== 1n) throw new Error();
-      const row = rows[0];
-      const value = normalizeObservationContext({ chainId: integer(row.chain_id, Number.MAX_SAFE_INTEGER),
-        genesisHash: row.genesis_hash, router: row.router, startBlock: integer(row.start_block),
-        confirmations: integer(row.confirmations, 1024) } as ObservationContext);
-      if (value.genesisHash !== row.genesis_hash || value.router !== row.router || !equal(value, this.binding)) throw new Error();
+      this.assertOpen();
+      const value = storedObservationContext(this.db);
+      if (!equal(value, this.binding)) throw new Error();
       return { ...value };
     } catch { throw new EventObservationStoreError(); }
   }
 
   checkpoint(): Checkpoint | null {
-    try {
-      const context = this.context(), rows = this.rows('SELECT * FROM observation_checkpoint');
-      if (rows.length !== 1 || rows[0].singleton !== 1n) throw new Error();
-      const row = rows[0], latest = this.rows('SELECT number,hash FROM observed_blocks ORDER BY number DESC LIMIT 1')[0];
-      if (row.number === null && row.hash === null) {
-        if (latest || this.rows('SELECT 1 FROM observed_events LIMIT 1').length) throw new Error();
-        return null;
-      }
-      const number = integer(row.number);
-      if (number < context.startBlock || !hash(row.hash) || !latest || latest.number !== row.number || latest.hash !== row.hash)
-        throw new Error();
-      return { number, hash: row.hash };
-    } catch { throw new EventObservationStoreError(); }
+    try { return storedObservationCheckpoint(this.db, this.context()); }
+    catch { throw new EventObservationStoreError(); }
   }
 
   eventsForBlock(number: number): ObservedSettlement[] {
     try {
       this.context();
       if (!Number.isSafeInteger(number) || number < 0 || number > MAX_INDEXED_BLOCK) throw new Error();
-      return this.rows('SELECT * FROM observed_events WHERE block_number=? ORDER BY log_index', [number]).map(row =>
-        normalizeObservedSettlement({ blockNumber: integer(row.block_number), blockHash: row.block_hash,
-          transactionHash: row.transaction_hash, transactionIndex: integer(row.transaction_index, Number.MAX_SAFE_INTEGER),
-          logIndex: integer(row.log_index, Number.MAX_SAFE_INTEGER), paymentId: row.payment_id,
-          payer: row.payer, payee: row.payee, token: row.token, amount: row.amount, nonce: row.nonce,
-          topics: JSON.parse(String(row.topics)), data: row.data } as ObservedSettlement));
+      return this.rows('SELECT * FROM observed_events WHERE block_number=? ORDER BY log_index', [number]).map(observationFromRow);
     } catch { throw new EventObservationStoreError(); }
   }
 
@@ -175,14 +267,7 @@ export class EventObservationStore {
       const expected = tip(expectedTip), block = normalizeIndexedBlock(header);
       if (!Array.isArray(completeEvents) || completeEvents.length > MAX_EVENTS_PER_BLOCK) throw new Error();
       const events = completeEvents.map(normalizeObservedSettlement);
-      const positions = new Map<number, string>(), transactions = new Map<string, number>();
-      events.forEach((event, index) => {
-        if (event.blockNumber !== block.number || event.blockHash !== block.hash ||
-          (index > 0 && (event.logIndex <= events[index - 1].logIndex || event.transactionIndex < events[index - 1].transactionIndex)) ||
-          (positions.has(event.transactionIndex) && positions.get(event.transactionIndex) !== event.transactionHash) ||
-          (transactions.has(event.transactionHash) && transactions.get(event.transactionHash) !== event.transactionIndex)) throw new Error();
-        positions.set(event.transactionIndex, event.transactionHash); transactions.set(event.transactionHash, event.transactionIndex);
-      });
+      validateBlockEvents(block, events);
       this.db.exec('BEGIN IMMEDIATE'); began = true;
       const context = this.context(), current = this.checkpoint();
       if (!equal(current, expected)) throw new Error();

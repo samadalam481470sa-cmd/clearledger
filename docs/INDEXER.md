@@ -62,6 +62,31 @@ The block header and transaction list are reread after event lookup, before the 
 
 Retain a refused observation database for review. This increment has no automatic rewind, deletion, replacement history, journal reversal or repair. Reusing a new database is an explicit new observation history, not proof that retained evidence has been reconciled.
 
+## Compare one journaled payment
+
+Use the existing financial RPC ledger and this observer's database to compare one canonical record ID. Supply the full lowercase `payer:paymentId` key returned by the payment API or copied from its receipt. Both paths must already exist; a bound financial ledger with a settled or journaled review record is required.
+
+```powershell
+$ledger = 'data/your-ledger.sqlite'
+$observations = 'data/settlement-observations.sqlite'
+$recordId = '<full canonical payer:paymentId key>'
+npm run --silent compare:observation -- $ledger $observations $recordId
+```
+
+The command prints one public JSON report with `scope: "stored-public-evidence"`. It opens both explicit files read-only, captures separate read transactions, compares chain/genesis/router context and public transfer/inclusion fields, then closes its connections. It requires no RPC URL, API token or signer key and does not construct either writable Store, initialize a file, change statuses, rewind observations or repair journals. Missing, unjournaled or invalid local records and incompatible/invalid stored evidence produce a fixed refusal. `--help` prints usage without opening databases.
+
+| Outcome | What the saved evidence supports |
+| --- | --- |
+| `match` | The logical payer/payment ID, public transfer fields and inclusion metadata agree. The report retains the financial status, including `review`. |
+| `contradiction` | A saved observation or recorded-block hash disagrees with the journal. A present identity observation is compared even if the journal height falls outside the saved boundary. |
+| `not-observed-in-recorded-block` | The saved block agrees with the journal, but its validated event set contains no matching payer/payment ID. This is not independent proof of an omitted chain event. |
+| `outside-boundary` | No identity observation was found, and the journal is before the configured start, after the checkpoint or the observer has no checkpoint. |
+| `no-recorded-block` | No identity observation was found and the journal height lies inside the saved boundaries, but that block record is absent. Boundary values alone do not establish coverage. |
+
+A valid report exits 0 for every outcome; inspect `outcome` rather than treating process success as settlement verification. Refusal exits 1, with no partial JSON report or raw storage/configuration error. Amounts/nonces remain exact strings. Journal block heights must be from 0 through 9,007,199,254,740,990, matching the observer's supported range. At most 10,000 events for the requested recorded block are accepted, with one bounded logical-identity lookup; the command does not scan or certify every financial record or observation.
+
+Read-only opens preserve database records; SQLite may still use WAL shared-memory sidecars for read coordination. These are two independently coherent snapshots, without joint atomicity across concurrent writers. The comparison validates saved public evidence and does not authenticate signatures/envelopes, recheck current chain truth or establish independent completeness. A matching reviewed posting remains reviewed. [Verification, source-bound CI and limits](../STATUS.md#read-only-journal-and-observation-comparison).
+
 ## Besu acceptance procedure
 
 The four-validator acceptance driver now includes three actual observer processes against a separate durable file: two known EOA settlement events, resume adding one wallet event, then repeat with zero new events. Each pass validates persisted public fields and receipt/journal provenance while preserving the financial snapshot, parent connection write count and mined relayer nonce. New empty blocks can advance a repeated pass; zero new events does not imply zero observation writes. Existing financial crash faults remain separate. On source `0d7a21896e8cf946e3626d444ac2590edb45a203`, [Besu run `47027828175`](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/47027828175) passed all 16 checks and all 15 job steps in a 324,521 ms scenario. Three naturally completed CLI processes added 2/1/0 events over [0,30), [30,47), [47,48), retained 2/3/3 events and persisted checkpoints 29/46/47. The last pass wrote one empty block while preserving all events; financial state and mined nonce remained unchanged around every pass. Same-source [regular CI](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/47027828120) passed all 1,644 tests, retaining native batching/reorganization refusal and observation-store pre-COMMIT crash controls. [Procedure](NETWORK.md#settlement-event-observer-acceptance) · [Source-bound evidence and limits](../STATUS.md#besu-settlement-event-observer-acceptance).

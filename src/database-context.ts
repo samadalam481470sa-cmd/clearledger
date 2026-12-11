@@ -35,6 +35,17 @@ function storedContext(row: Record<string, unknown>): DatabaseContext {
   } catch { throw new DatabaseContextError('Invalid stored database deployment context'); }
 }
 
+/** Read the existing binding without initializing a schema or managing the caller's transaction. */
+export function readDatabaseContext(db: DatabaseSync): DatabaseContext {
+  try {
+    const query = db.prepare('SELECT singleton,version,chain_id,genesis_hash,router,relayer FROM deployment_context LIMIT 2');
+    query.setReadBigInts(true);
+    const rows = query.all();
+    if (rows.length !== 1) throw new Error();
+    return storedContext(rows[0]);
+  } catch { throw new DatabaseContextError('Invalid stored database deployment context'); }
+}
+
 /** Bind an initialized Store before its RPC CLI can serve requests or dispatch payments. */
 export function bindDatabaseContext(db: DatabaseSync, input: DatabaseContext): void {
   const expected = inputContext(input);

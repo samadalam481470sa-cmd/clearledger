@@ -352,6 +352,10 @@ RPC exceptions propagate without marking the affected payment for review merely 
 
 SQLite block integers outside JavaScript's safe integer range are invalid provenance. The exact SQLite value remains unchanged, but JavaScript/JSON reads of that invalid metadata can be approximate; API output must not be treated as an exact representation of it.
 
+### Compare a journal with saved observations
+
+For a separate offline point comparison, `npm run compare:observation` reads one already-journaled financial record and its saved observer evidence from explicit read-only database files. The public report retains the financial status and distinguishes matching/contradictory fields, observer boundary exclusions and missing block records. It does not call this HTTP API, perform financial reconciliation, revalidate the chain or change a review. [Command, outcomes and limits](INDEXER.md#compare-one-journaled-payment).
+
 ### Finalized settlement removed by reorganization
 
 A successful reconciliation can move an already-journaled settlement to `review` when a real chain reorganization removes its recorded transaction. The original journal, authorization, signed bytes, inclusion fields and prior audit evidence remain; the review transition adds its own audit event. This preserves evidence for an explicit reviewed recovery procedure rather than automatically reversing or resending the payment.
