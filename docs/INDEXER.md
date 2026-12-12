@@ -91,6 +91,23 @@ Reviewed source `3c601a3aad178ff2ada655dcab1d8d5e1611e42d` passed [regular CI `4
 
 Read-only opens preserve database records; SQLite may still use WAL shared-memory sidecars for read coordination. These are two independently coherent snapshots, without joint atomicity across concurrent writers. The comparison validates saved public evidence and does not authenticate signatures/envelopes, recheck current chain truth or establish independent completeness. A matching reviewed posting remains reviewed. [Verification, source-bound CI and limits](../STATUS.md#read-only-journal-and-observation-comparison).
 
+## Compare a bounded batch
+
+Supply `--batch` explicitly, followed by both existing files and one through ten unique full lowercase record keys. The three-argument single-record form above remains available.
+
+```powershell
+$recordIds = @('<first full canonical payer:paymentId key>', '<second full canonical payer:paymentId key>')
+npm run --silent compare:observation -- --batch $ledger $observations @recordIds
+```
+
+The command validates and copies the entire key list before opening either file. Uniqueness uses the full payer/payment-ID key; different payers may share a bare payment ID. All requested records share one read transaction per file. Core callers can use `compareObservationRecords` inside their own two existing snapshots; that API leaves transaction ownership with the caller.
+
+One JSON object has `version: 1`, `scope: "stored-public-evidence"`, `mode: "batch"`, `recordCount`, all five `outcomeCounts` (including zero counts), and `records` in input order. Each record retains the single-record report shape and its own payment status, boundary, outcome and public evidence. Counts sum to `recordCount`; there is no aggregate settlement, amount or completeness verdict.
+
+Every requested record must validate and both file connections must close successfully before output. A missing, unjournaled or corrupt later record refuses the whole command with the existing fixed diagnostic, exit 1 and empty stdout. Valid disagreements still exit 0. Complete serialized batch output, including its final newline, is capped at 24,576 UTF-8 bytes before any stdout write. Bounds are ten requested records and the existing 10,000-event target-block limit per record; the command does not promise an execution-time, input-byte or availability bound.
+
+All read-only, retained-review and evidence limits above also apply. Each file has its own coherent snapshot; concurrent independent writers do not become jointly atomic. No current chain, wallet authorization, independently complete history or financial repair is inferred. [Batch verification and limits](../STATUS.md#bounded-saved-observation-comparison).
+
 ## Besu acceptance procedure
 
 The four-validator acceptance driver now includes three actual observer processes against a separate durable file: two known EOA settlement events, resume adding one wallet event, then repeat with zero new events. Each pass validates persisted public fields and receipt/journal provenance while preserving the financial snapshot, parent connection write count and mined relayer nonce. New empty blocks can advance a repeated pass; zero new events does not imply zero observation writes. Existing financial crash faults remain separate. On source `0d7a21896e8cf946e3626d444ac2590edb45a203`, [Besu run `47027828175`](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/47027828175) passed all 16 checks and all 15 job steps in a 324,521 ms scenario. Three naturally completed CLI processes added 2/1/0 events over [0,30), [30,47), [47,48), retained 2/3/3 events and persisted checkpoints 29/46/47. The last pass wrote one empty block while preserving all events; financial state and mined nonce remained unchanged around every pass. Same-source [regular CI](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/47027828120) passed all 1,644 tests, retaining native batching/reorganization refusal and observation-store pre-COMMIT crash controls. [Procedure](NETWORK.md#settlement-event-observer-acceptance) · [Source-bound evidence and limits](../STATUS.md#besu-settlement-event-observer-acceptance).

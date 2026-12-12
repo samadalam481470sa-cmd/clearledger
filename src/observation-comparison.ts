@@ -11,6 +11,7 @@ export class ObservationComparisonError extends Error {
 }
 export type ObservationComparisonOutcome = 'match' | 'contradiction' | 'not-observed-in-recorded-block' |
   'outside-boundary' | 'no-recorded-block';
+export const MAX_COMPARISON_BATCH_RECORDS = 10;
 type Position = 'no-checkpoint' | 'before-start' | 'after-checkpoint' | 'within-boundary';
 interface PublicSettlement {
   paymentId: string; payer: string; payee: string; token: string; amount: string; nonce: string;
@@ -28,6 +29,14 @@ export interface ObservationComparisonReport {
   journal: PublicSettlement;
   observation: (PublicSettlement & { transactionIndex: number; logIndex: number }) | null;
   differences: (keyof PublicSettlement)[];
+}
+export interface ObservationComparisonBatchReport {
+  version: 1;
+  scope: 'stored-public-evidence';
+  mode: 'batch';
+  recordCount: number;
+  outcomeCounts: Record<ObservationComparisonOutcome, number>;
+  records: ObservationComparisonReport[];
 }
 
 const shapes = {
@@ -68,6 +77,22 @@ function recordKey(value: unknown): string {
   if (typeof value !== 'string' || !/^0x[0-9a-f]{40}:0x[0-9a-f]{64}(?![\s\S])/.test(value))
     throw new ObservationComparisonError();
   return value;
+}
+function batchKeys(values: readonly string[]): string[] {
+  try {
+    if (!Array.isArray(values)) throw new ObservationComparisonError();
+    const count = values.length;
+    if (!Number.isSafeInteger(count) || count < 1 || count > MAX_COMPARISON_BATCH_RECORDS)
+      throw new ObservationComparisonError();
+    const keys: string[] = [], seen = new Set<string>();
+    for (let index = 0; index < count; index++) {
+      if (!Object.hasOwn(values, index)) throw new ObservationComparisonError();
+      const key = recordKey(values[index]);
+      if (seen.has(key)) throw new ObservationComparisonError();
+      seen.add(key); keys.push(key);
+    }
+    return keys;
+  } catch { throw new ObservationComparisonError(); }
 }
 function hash(value: unknown): string {
   if (typeof value !== 'string' || !/^0x[0-9a-fA-F]{64}(?![\s\S])/.test(value) || value.toLowerCase() === ZeroHash)
@@ -140,12 +165,23 @@ export function compareObservationRecord(financial: DatabaseSync, observations: 
   } catch { throw new ObservationComparisonError(); }
 }
 
+/** Compare bounded records in caller-owned snapshots without changing transaction ownership. */
+export function compareObservationRecords(financial: DatabaseSync, observations: DatabaseSync,
+  inputKeys: readonly string[]): ObservationComparisonBatchReport {
+  const keys = batchKeys(inputKeys);
+  const outcomeCounts: Record<ObservationComparisonOutcome, number> = { match: 0, contradiction: 0,
+    'not-observed-in-recorded-block': 0, 'outside-boundary': 0, 'no-recorded-block': 0 };
+  const records = keys.map(key => compareObservationRecord(financial, observations, key));
+  for (const report of records) outcomeCounts[report.outcome]++;
+  return { version: 1, scope: 'stored-public-evidence', mode: 'batch', recordCount: records.length, outcomeCounts, records };
+}
+
 /** Explicit existing files only. Each read transaction is coherent; the pair is not a joint atomic snapshot. */
-export function compareObservationFiles(financialPath: string, observationPath: string, key: string): ObservationComparisonReport {
-  let financial: DatabaseSync | undefined, observations: DatabaseSync | undefined, report: ObservationComparisonReport | undefined;
+function withObservationFiles<T>(financialPath: string, observationPath: string,
+  compare: (financial: DatabaseSync, observations: DatabaseSync) => T): T {
+  let financial: DatabaseSync | undefined, observations: DatabaseSync | undefined, report: T | undefined;
   let failed = false;
   try {
-    recordKey(key);
     if (!financialPath?.trim() || !observationPath?.trim() || financialPath.includes('\0') || observationPath.includes('\0')) throw new Error();
     const financialFile = realpathSync(financialPath), observationFile = realpathSync(observationPath);
     const first = statSync(financialFile, { bigint: true }), second = statSync(observationFile, { bigint: true });
@@ -154,7 +190,7 @@ export function compareObservationFiles(financialPath: string, observationPath: 
     financial = new DatabaseSync(financialFile, { readOnly: true });
     observations = new DatabaseSync(observationFile, { readOnly: true });
     financial.exec('BEGIN'); observations.exec('BEGIN');
-    report = compareObservationRecord(financial, observations, key);
+    report = compare(financial, observations);
     financial.exec('COMMIT'); observations.exec('COMMIT');
   } catch { failed = true; }
   finally {
@@ -165,4 +201,17 @@ export function compareObservationFiles(financialPath: string, observationPath: 
   }
   if (failed || report === undefined) throw new ObservationComparisonError();
   return report;
+}
+
+export function compareObservationFiles(financialPath: string, observationPath: string, inputKey: string): ObservationComparisonReport {
+  const key = recordKey(inputKey);
+  return withObservationFiles(financialPath, observationPath, (financial, observations) =>
+    compareObservationRecord(financial, observations, key));
+}
+
+export function compareObservationBatchFiles(financialPath: string, observationPath: string,
+  inputKeys: readonly string[]): ObservationComparisonBatchReport {
+  const keys = batchKeys(inputKeys);
+  return withObservationFiles(financialPath, observationPath, (financial, observations) =>
+    compareObservationRecords(financial, observations, keys));
 }

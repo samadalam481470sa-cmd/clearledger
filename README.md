@@ -52,8 +52,8 @@ On the original Windows workspace, `Start-ClearLedger.ps1` can use the Node runt
 - After a successful initial overview, per-asset totals refresh independently of later overview RPC failures or stalls, using the last successful chain/router context and metadata. See [refresh verification](docs/VALIDATION.md#independent-dashboard-refresh).
 - An actual RPC CLI commit-boundary crash test verifies rollback of uncommitted finalization writes and autonomous recovery of the original transaction. [Instrumentation and limits](STATUS.md#actual-cli-finalization-commit-crash).
 - A standalone settlement-event observer commits confirmed blocks and events with an atomic SQLite checkpoint, resumes after restart and refuses a replaced canonical checkpoint. It uses a separate database and no signer; financial journals and statuses are untouched. [Run one bounded pass](docs/INDEXER.md).
-- An explicit offline command compares one journaled payment with its saved event observation using read-only database snapshots. It distinguishes agreement, contradiction, observer boundaries and missing block records while retaining any review status. [Compare one journaled payment](docs/INDEXER.md#compare-one-journaled-payment).
-- The four-validator acceptance driver now invokes the actual comparison command for both EOA journals and the settled wallet journal, checking complete public reports and unchanged database evidence. [Live comparison procedure and limits](docs/NETWORK.md#stored-journal-comparison-acceptance).
+- An explicit offline command compares one journaled payment or a batch of up to ten unique records with saved event observations using read-only database snapshots. It distinguishes agreement, contradiction, observer boundaries and missing block records while retaining any review status. Batch output preserves input order and separate outcome counts. [Compare saved records](docs/INDEXER.md#compare-a-bounded-batch).
+- The four-validator acceptance driver invokes three single-record comparison commands and one three-record batch for the genuine EOA/wallet journals, checking complete public reports and unchanged database evidence. [Live comparison procedure and limits](docs/NETWORK.md#stored-journal-comparison-acceptance).
 - Oversized unfinished uploads close their connections after the fixed 422 response, allowing graceful listener close without client EOF. [Upload connection verification](STATUS.md#oversized-upload-connection-closure).
 - Dashboard directory requests complete with fixed 404 responses; regular asset bytes and security headers are preserved. [Static response verification](STATUS.md#dashboard-static-file-responses).
 - The four-validator Besu QBFT acceptance checks cover EOA and contract-wallet settlements, progress with one validator stopped, pending transactions with two stopped, recovery of the original reservations, queued wallet revocation and final node agreement.
@@ -101,13 +101,13 @@ Detailed regression results and earlier failures retain their original source re
 
 ## More than 100,000 source lines
 
-The [machine-readable count](docs/source-count.json) records **653,932 nonblank source lines**, including comments and tests.
+The [machine-readable count](docs/source-count.json) records **654,267 nonblank source lines**, including comments and tests.
 
 | Source area | Files | Nonblank lines |
 | --- | --- | --- |
-| ClearLedger application area | 173 | 31,020 |
+| ClearLedger application area | 174 | 31,355 |
 | Attributed Besu snapshot | 4,484 | 622,912 |
-| Combined | 4,657 | 653,932 |
+| Combined | 4,658 | 654,267 |
 
 Package installs, lockfiles, JSON, documentation, generated output and databases are excluded. Application-area counting includes the clearly attributed OpenZeppelin-derived signature-check adaptation. Application code is MIT-licensed. Besu and dependencies retain their own licenses, and the consensus implementation belongs to Besu. [Provenance and licenses](docs/PROVENANCE.md).
 

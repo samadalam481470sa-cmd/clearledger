@@ -354,7 +354,7 @@ SQLite block integers outside JavaScript's safe integer range are invalid proven
 
 ### Compare a journal with saved observations
 
-For a separate offline point comparison, `npm run compare:observation` reads one already-journaled financial record and its saved observer evidence from explicit read-only database files. The public report retains the financial status and distinguishes matching/contradictory fields, observer boundary exclusions and missing block records. It does not call this HTTP API, perform financial reconciliation, revalidate the chain or change a review. [Command, outcomes and limits](INDEXER.md#compare-one-journaled-payment).
+For a separate offline comparison, `npm run compare:observation` reads one already-journaled financial record, or an explicit `--batch` of one through ten unique full record IDs, against saved observer evidence from existing read-only database files. Each public report retains financial status and distinguishes matching/contradictory fields, observer boundary exclusions and missing block records. Batch mode shares one snapshot per file, preserves input order and reports all five outcome counts, with complete output or a fixed refusal and empty stdout. It does not call this HTTP API, perform financial reconciliation, revalidate the chain or change a review. [Command, bounds and outcomes](INDEXER.md#compare-a-bounded-batch).
 
 ### Finalized settlement removed by reorganization
 

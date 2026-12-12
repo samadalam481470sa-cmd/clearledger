@@ -24,7 +24,7 @@ import { startCli, type CliHandle } from '../tests/fixtures/cli-server.ts';
 import { createMinedReceiptGateProxy } from '../tests/fixtures/mined-receipt-gate.ts';
 import { startEventIndexer, stopEventIndexer, type IndexerCliHandle } from '../tests/fixtures/event-indexer-cli.ts';
 import { startObservationComparison, stopObservationComparison, type ComparisonCliHandle } from '../tests/fixtures/observation-comparison-cli.ts';
-import type { ObservationComparisonReport } from '../src/observation-comparison.ts';
+import type { ObservationComparisonReport, ObservationComparisonBatchReport } from '../src/observation-comparison.ts';
 
 const CHAIN_ID = 20261024;
 const COMPOSE_FILE = resolve('network/compose.yaml');
@@ -1078,6 +1078,7 @@ export async function verifyNetwork() {
     const comparisonChanges = store.db.prepare('SELECT total_changes() AS count').get()!.count;
     const comparisonNonce = await bounded(phase, () => provider.getTransactionCount(relayer.address, 'latest'), 10000);
     const comparisonReports: ObservationComparisonReport[] = [];
+    const expectedComparisonReports: ObservationComparisonReport[] = [];
     for (const { payment: acceptedPayment, row } of allObservations) {
       assert.equal(row.status, 'settled', 'Only the three journaled settlements are comparison candidates');
       const event = repeatedObservation.snapshot.events.find(item =>
@@ -1122,10 +1123,46 @@ export async function verifyNetwork() {
         'Comparison must preserve the parent financial write count');
       assert.equal(await bounded(phase, () => provider.getTransactionCount(relayer.address, 'latest'), 10000), comparisonNonce,
         'Comparison must preserve the mined relayer nonce');
-      comparisonReports.push(report);
+      comparisonReports.push(report); expectedComparisonReports.push(expectedReport);
     }
+    const expectedBatch: ObservationComparisonBatchReport = {
+      version: 1, scope: 'stored-public-evidence', mode: 'batch', recordCount: expectedComparisonReports.length,
+      outcomeCounts: { match: expectedComparisonReports.length, contradiction: 0,
+        'not-observed-in-recorded-block': 0, 'outside-boundary': 0, 'no-recorded-block': 0 },
+      records: expectedComparisonReports
+    };
+    let batchHandle!: ComparisonCliHandle;
+    const batchExit = await bounded(phase, () => {
+      batchHandle = startObservationComparison(['--batch', ledgerPath, observationPath,
+        ...expectedComparisonReports.map(report => report.recordId)], ledgerDirectory,
+      child => { comparisonHandles.push(child); });
+      return batchHandle.exit;
+    }, 25000);
+    assert.ok(batchHandle.closed && batchExit.code === 0 && batchExit.signal === null &&
+      !batchHandle.output.spawnFailed && !batchHandle.output.overflow, 'Batch comparison must complete naturally before cleanup');
+    assert.ok(batchHandle.process.pid && batchHandle.process.pid !== process.pid &&
+      comparisonHandles.every(other => other === batchHandle || other.process.pid !== batchHandle.process.pid),
+    'Batch comparison must use its own registered child');
+    assert.equal(batchHandle.output.stdout.trim().split(/\r?\n/).length, 1, 'Batch comparison must emit one public report');
+    const batchOutputBytes = Buffer.byteLength(batchHandle.output.stdout, 'utf8');
+    assert.ok(batchOutputBytes <= 24576, 'Batch comparison must respect its complete serialized output budget');
+    for (const marker of ['unused-comparison-signer-canary', 'unused-comparison-api-canary', ledgerDirectory])
+      assert.ok(!(batchHandle.output.stdout + batchHandle.output.stderr).includes(marker),
+        'Batch comparison diagnostics must omit private configuration');
+    const batchReport = JSON.parse(batchHandle.output.stdout) as ObservationComparisonBatchReport;
+    assert.ok(isDeepStrictEqual(batchReport, expectedBatch), 'Batch report must equal every independently verified public record and count');
+    sameEvidence(comparisonSnapshots(), comparisonBefore, 'Batch comparison must preserve both full logical database projections');
+    assert.ok(isDeepStrictEqual(comparisonVersions(), versionsBefore),
+      'Batch comparison must not commit through another database connection');
+    assert.equal(store.db.prepare('SELECT total_changes() AS count').get()!.count, comparisonChanges,
+      'Batch comparison must preserve the parent financial write count');
+    assert.equal(await bounded(phase, () => provider.getTransactionCount(relayer.address, 'latest'), 10000), comparisonNonce,
+      'Batch comparison must preserve the mined relayer nonce');
     console.log(JSON.stringify({ check: 'stored-journal-observation-comparison',
       actualCliLifetimes: comparisonHandles.length, naturalExitCodes: comparisonHandles.map(() => 0),
+      singleCliLifetimes: comparisonReports.length, batchCliLifetimes: 1, batchRecordCount: batchReport.recordCount,
+      batchOutcomeCounts: batchReport.outcomeCounts, batchRecordIds: batchReport.records.map(report => report.recordId),
+      batchOutputBytes,
       comparisonPids: comparisonHandles.map(handle => handle.process.pid), outcomes: comparisonReports.map(report => report.outcome),
       financialStatuses: comparisonReports.map(report => report.paymentStatus),
       comparedRecords: comparisonReports.map(report => ({ recordId: report.recordId, scope: report.scope,

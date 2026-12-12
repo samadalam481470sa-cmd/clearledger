@@ -12,6 +12,7 @@ on:
       - scripts/network.ts
       - scripts/verify-network.ts
       - scripts/index-events.ts
+      - scripts/compare-observation.ts
       - scripts/quorum-observation.ts
       - scripts/deploy-network.ts
       - contracts/**

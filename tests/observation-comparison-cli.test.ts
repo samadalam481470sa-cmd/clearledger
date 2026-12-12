@@ -96,7 +96,8 @@ test('comparison CLI help reads no database and exits normally', { timeout: 4500
       const before = [databaseDigest(f.financial.db), databaseDigest(f.observations.db)];
       const result = await run(children, f.directory, ['--help']);
       assert.equal(result.code, 0); assert.equal(result.stdout.trim(),
-        'Usage: npm run compare:observation -- <financial.sqlite> <observations.sqlite> <payer:paymentId>');
+        'Usage: npm run compare:observation -- <financial.sqlite> <observations.sqlite> <payer:paymentId>\n' +
+        'Batch: npm run compare:observation -- --batch <financial.sqlite> <observations.sqlite> <payer:paymentId>...');
       assert.deepEqual([databaseDigest(f.financial.db), databaseDigest(f.observations.db)], before);
     } finally { await stop(children); }
   }));
