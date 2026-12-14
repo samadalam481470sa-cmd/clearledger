@@ -112,6 +112,8 @@ The [machine-readable count](docs/source-count.json) records **654,540 nonblank 
 
 Package installs, lockfiles, JSON, documentation, generated output and databases are excluded. Application-area counting includes the clearly attributed OpenZeppelin-derived signature-check adaptation. Application code is MIT-licensed. Besu and dependencies retain their own licenses, and the consensus implementation belongs to Besu. [Provenance and licenses](docs/PROVENANCE.md).
 
+The standalone Besu workflow checks the pinned vendored source tree and recorded source count before generating validator keys or starting Docker, including manual dispatch. The financial acceptance scenario remains seventeen checks. [Provenance preflight and limits](docs/NETWORK.md#source-provenance-preflight).
+
 ## Four-validator development mode
 
 Requires Docker Compose:

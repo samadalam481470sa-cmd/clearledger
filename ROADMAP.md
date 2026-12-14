@@ -62,6 +62,8 @@ The authenticated API quota now measures its existing 240-request/60-second fixe
 
 The actual RPC CLI now has a native in-flight receipt reorganization control: hold a genuine successful receipt, replace its containing block while the same process remains alive, retain the original reservation and queued nonce priority after contradiction, then recover on the replacement branch. Both CLI reorganization cases and strict typecheck passed locally; source `149bce7` passed all 1,682 regular CI tests, build, count and the aggregate gate. The Besu and extended-outage results retain their earlier source revisions. This tests existing guards without a production policy change and distinguishes discarded-branch inclusion from final-branch accounting. [Scope and limits](STATUS.md#actual-cli-in-flight-receipt-reorganization).
 
+The Besu workflow now has its own committed-snapshot and source-count preflight, including manual dispatch, before key generation or Docker startup. It retains the existing seventeen acceptance checks and job budget. Local committed-tree/count checks and independent review passed; actual CI evidence is recorded in [the preflight results](STATUS.md#independent-besu-provenance-preflight).
+
 ## Next increments
 
 1. Extend the verified 401-payment history and two-window receipt-outage case toward larger datasets, longer outages, sustained load and soak validation with explicit observation boundaries.

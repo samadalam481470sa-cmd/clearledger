@@ -34,6 +34,14 @@ The RPC gateway uses official `nginx:stable-alpine@sha256:47928bf67eb62a1863cb08
 
 Node permissioning does not make transactions private. Token account eligibility is a separate application policy. All five containers share one host; the four validators are not independent failure domains.
 
+## Source provenance preflight
+
+The Besu workflow runs the committed `upstream` Git-tree check immediately after checkout, before dependency installation. It requires tree `c4160c74616c6ba77a4575d517bc6cf1dc9c2d6b`, the same pin as regular CI. After the pinned toolchain and fresh install, it runs `npm run source:count -- --check` before generating private validator keys or starting Docker. A changed snapshot or stale/missing count report refuses that workflow before network generation.
+
+Both push and manual-dispatch runs execute these gates independently of the regular test workflow. The workflow also watches `upstream/**` and `scripts/count-source.ts`. Count-report-only or test-only changes retain their existing trigger behavior; `docs/source-count.json` alone does not trigger a Besu run, and other source revisions can use manual dispatch.
+
+The preflight adds two job steps while retaining the existing seventeen financial/quorum/observer/comparison acceptance checks and fifteen-minute job bound. It verifies ClearLedger's included snapshot and reported source footprint. It does not build/test upstream Besu, independently attest the container's origin, or add production/failure-domain guarantees. [Source-bound verification](../STATUS.md#independent-besu-provenance-preflight).
+
 ## Executable acceptance checks
 
 `npm run network:verify` connects to all four loopback RPC endpoints and checks:
