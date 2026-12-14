@@ -10,7 +10,7 @@ permissions:
 jobs:
   receipt-outage:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # observed v4 commit
         with:
@@ -28,7 +28,7 @@ jobs:
           test "$(npm --version)" = "$(cat .npm-version)"
       - run: npm ci
       - run: npm run typecheck
-      - name: Observe receipt recovery across two five-minute windows
+      - name: Observe receipt recovery across two 7.5-minute windows
         env:
           CLEARLEDGER_LONG_RECEIPT_OUTAGE: '1'
         run: node --import tsx --test --test-concurrency=1 tests/cli-recovery.test.ts

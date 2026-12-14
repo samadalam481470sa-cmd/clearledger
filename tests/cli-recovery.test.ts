@@ -13,9 +13,9 @@ import { startCli, type CliHandle } from './fixtures/cli-server.ts';
 import { rpcProxy } from './fixtures/rpc-proxy.ts';
 
 const EXTENDED_OUTAGE = process.env.CLEARLEDGER_LONG_RECEIPT_OUTAGE === '1';
-const MIN_WINDOW_MS = EXTENDED_OUTAGE ? 300000 : 90000;
+const MIN_WINDOW_MS = EXTENDED_OUTAGE ? 450000 : 90000;
 const PHASE_BUDGET_MS = MIN_WINDOW_MS * 4 / 3, HISTORY_INTERVAL_MS = EXTENDED_OUTAGE ? 25000 : 5000;
-const MIN_ACTIVE_ATTEMPTS = EXTENDED_OUTAGE ? 290 : 80;
+const MIN_ACTIVE_ATTEMPTS = EXTENDED_OUTAGE ? 440 : 80;
 const MIN_HISTORY_BURSTS = MIN_WINDOW_MS / HISTORY_INTERVAL_MS;
 const HISTORY_READERS_PER_BURST = EXTENDED_OUTAGE ? 16 : 4;
 const HISTORY_REQUESTS_PER_BURST = HISTORY_READERS_PER_BURST * 4; // Two exact lookups, a filtered payment page and frozen journal page.
