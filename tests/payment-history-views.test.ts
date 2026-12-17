@@ -62,16 +62,26 @@ test('an invalid receipt preserves record provenance and snapshot time without r
   assertNoPrivateFields(html);
 });
 
-test('a null payment without an integrityError still shows the fixed warning and pending transaction metadata', () => {
+test('a null payment without an integrityError still shows the fixed warning and missing recorded metadata', () => {
   const row: PaymentRow = { ...good, payment: null, status: 'queued', tx_hash: null, block_number: null };
   const table = rowMarkup(row), receipt = receiptMarkup(row);
   for (const html of [table, receipt]) {
     assert.ok(html.includes(warning));
     assert.ok(html.includes('Amount unavailable'));
-    assert.ok(html.includes('Not broadcast'));
+    assert.ok(html.includes('No recorded transaction'));
     assert.ok(!html.includes('125.00'));
   }
-  assert.match(receipt, /<dt>Block<\/dt><dd class="mono">Pending<\/dd>/);
+  assert.match(receipt, /<dt>Block<\/dt><dd class="mono">No recorded block<\/dd>/);
+});
+
+test('failed and review receipts show missing recorded blocks while retaining the stored transaction', () => {
+  for (const status of ['failed', 'review'] as const) {
+    const row: PaymentRow = { ...good, status, block_number: null };
+    const receipt = receiptMarkup(row, demo);
+    assert.match(receipt, new RegExp('<span class="status ' + status + '"><i></i>' + status + '</span>'));
+    assert.match(receipt, new RegExp('<dt>Transaction</dt><dd class="mono">' + txHash + '</dd>'));
+    assert.match(receipt, /<dt>Block<\/dt><dd class="mono">No recorded block<\/dd>/);
+  }
 });
 
 test('valid demo history and receipt keep the existing six-decimal amount, route and authorization fields', () => {
@@ -81,7 +91,8 @@ test('valid demo history and receipt keep the existing six-decimal amount, route
     assert.ok(!html.includes(warning));
     assert.ok(!html.includes('unavailable'));
   }
-  const receipt = receiptMarkup(good, demo);
+  const receipt = receiptMarkup({ ...good, block_number: 0 }, demo);
+  assert.match(receipt, /<dt>Block<\/dt><dd class="mono">0<\/dd>/);
   for (const text of [paymentId, payer, payee, token, txHash]) assert.ok(receipt.includes(text), text);
   assert.match(receipt, /<dt>Authorization nonce<\/dt><dd class="mono">0<\/dd>/);
 });

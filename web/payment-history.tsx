@@ -51,7 +51,7 @@ export function PaymentHistoryRow({ row, overview, onOpen }: {
       <strong>Authorization unavailable</strong>
       <small className="mono">{row.id}</small>
       <small role="alert" className="error">{invalidAuthorization}</small>
-      <small className="mono">{row.tx_hash ?? 'Not broadcast'}</small>
+      <small className="mono">{row.tx_hash ?? 'No recorded transaction'}</small>
     </>}<small>{new Date(row.created_at).toLocaleString()}</small></td>
     <td>{payment ? <>
       <strong>{isDemo && overview.payer === payment.payer ? 'Treasury' : short(payment.payer)} <span className="muted">→</span> {isDemo && overview.payee === payment.payee ? 'Merchant' : short(payment.payee)}</strong>
@@ -77,8 +77,8 @@ export function PaymentReceiptSnapshot({ snapshot, overview, onClose }: {
   const details = [
     ['Asset', payment?.token ?? 'Token unavailable'],
     ['Payment ID', payment?.paymentId ?? 'Authorization unavailable'], ['Payer', payment?.payer ?? 'Route unavailable'],
-    ['Payee', payment?.payee ?? 'Route unavailable'], ['Transaction', row.tx_hash ?? 'Not broadcast'],
-    ['Block', String(row.block_number ?? 'Pending')], ['Authorization nonce', payment?.nonce ?? 'Authorization unavailable']
+    ['Payee', payment?.payee ?? 'Route unavailable'], ['Transaction', row.tx_hash ?? 'No recorded transaction'],
+    ['Block', String(row.block_number ?? 'No recorded block')], ['Authorization nonce', payment?.nonce ?? 'Authorization unavailable']
   ];
   return <div className="overlay"><section className="modal receipt" role="dialog" aria-modal="true" aria-labelledby="receipt-title">
     <button className="close" aria-label="Close receipt" onClick={onClose}>×</button>

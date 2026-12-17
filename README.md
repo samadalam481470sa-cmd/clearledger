@@ -46,7 +46,7 @@ On the original Windows workspace, `Start-ClearLedger.ps1` can use the Node runt
 - Reconciliation checks saved authorization, signed bytes, receipt identity, transaction position, settlement event and journal. Known local journal contradictions flag review before RPC, with the original evidence retained. It distinguishes newly flagged records from all outstanding reviews, including unjournaled payments. Inconclusive missing-RPC evidence can return a retryable HTTP 503. [Reconciliation scope](docs/API.md#reconciliation-integrity).
 - Payment and journal APIs support bounded cursor pages, and exact integer transfer-volume totals are grouped by asset. Required missing postings, orphan/out-of-status journals, or malformed included journal tokens/amounts make the whole totals report unavailable; the dashboard clears cached totals/counts rather than showing partial or zero values. See [totals integrity](docs/API.md#journal-totals-integrity). Reconciliation scans all settled pages rather than a recent-record cutoff.
 - Invalid stored authorization data remains visible in history with a fixed warning and retained record/transaction metadata. Dashboard rows and receipts show placeholders for unavailable amounts or routes; reads do not repair financial records. See [nullable payment records](docs/API.md#invalid-stored-payment-data).
-- A React dashboard browses payment and transfer-journal cursor pages, shows settled/review volume separately per asset, and exposes receipt snapshots, block data, and recent local audit events. Chain-scoped configured metadata enables exact decimal display; unknown assets or metadata failing frontend display checks keep raw base units. Startup validates address checksums; the frontend checks nonzero address syntax without EIP-55 validation. An older demo can format its known token only when the registry is absent; present empty/invalid registries disable that fallback. See [metadata behavior](docs/API.md#asset-display-metadata).
+- A React dashboard browses payment and transfer-journal cursor pages, shows settled/review volume separately per asset, and exposes receipt snapshots, block data, and recent local audit events. Chain-scoped configured metadata enables exact decimal display; unknown assets or metadata failing frontend display checks keep raw base units. Startup validates address checksums; the frontend checks nonzero address syntax without EIP-55 validation. An older demo can format its known token only when the registry is absent; present empty/invalid registries disable that fallback. See [metadata behavior](docs/API.md#asset-display-metadata). Receipt snapshots label missing stored transaction and block values explicitly. [Receipt evidence](STATUS.md#receipt-labels-for-missing-stored-evidence).
 - Explicit dashboard reconciliation has a 60-second response deadline. A timeout frees the action and warns that the server may still finish; review history before retrying. It does not cancel or roll back the scan. [Evidence and limits](STATUS.md#dashboard-reconciliation-response-deadline).
 - Dashboard pages, overview and totals use 15-second client deadlines. Stalled responses retain the last received data and expose a retryable error. [Page deadline evidence](STATUS.md#dashboard-page-response-deadline) · [Resource refresh evidence](STATUS.md#dashboard-resource-refresh-deadline).
 - After a successful initial overview, per-asset totals refresh independently of later overview RPC failures or stalls, using the last successful chain/router context and metadata. See [refresh verification](docs/VALIDATION.md#independent-dashboard-refresh).
@@ -102,13 +102,13 @@ Detailed regression results and earlier failures retain their original source re
 
 ## More than 100,000 source lines
 
-The [machine-readable count](docs/source-count.json) records **654,540 nonblank source lines**, including comments and tests.
+The [machine-readable count](docs/source-count.json) records **654,550 nonblank source lines**, including comments and tests.
 
 | Source area | Files | Nonblank lines |
 | --- | --- | --- |
-| ClearLedger application area | 176 | 31,628 |
+| ClearLedger application area | 176 | 31,638 |
 | Attributed Besu snapshot | 4,484 | 622,912 |
-| Combined | 4,660 | 654,540 |
+| Combined | 4,660 | 654,550 |
 
 Package installs, lockfiles, JSON, documentation, generated output and databases are excluded. Application-area counting includes the clearly attributed OpenZeppelin-derived signature-check adaptation. Application code is MIT-licensed. Besu and dependencies retain their own licenses, and the consensus implementation belongs to Besu. [Provenance and licenses](docs/PROVENANCE.md).
 

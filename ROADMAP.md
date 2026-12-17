@@ -28,7 +28,7 @@ A conservative cumulative-gas check now retains unresolved reservations or flags
 
 Fresh payment and journal cursors reject unsupported insertion maxima with fixed HTTP 400 errors while previously issued cursors retain their captured range. This preserves the ledger and does not add arbitrary 64-bit or mixed-nonpositive insertion support. [Boundary verification](STATUS.md#exact-pagination-range-boundaries).
 
-The count is 654,540 nonblank source lines, comprising 31,628 application-area lines and 622,912 attributed Besu lines, including comments and tests. The application area includes the attributed signature-check adaptation. Historical measurements and earlier failures remain tied to their recorded revisions in [STATUS.md](STATUS.md) and [VALIDATION.md](docs/VALIDATION.md).
+The count is 654,550 nonblank source lines, comprising 31,638 application-area lines and 622,912 attributed Besu lines, including comments and tests. The application area includes the attributed signature-check adaptation. Historical measurements and earlier failures remain tied to their recorded revisions in [STATUS.md](STATUS.md) and [VALIDATION.md](docs/VALIDATION.md).
 
 Dashboard static serving now completes directory requests with fixed 404 responses and reads regular files before sending success headers. Native HTTP controls preserve asset bytes/security headers and verify zero payment/RPC calls; generic filesystem failures use a fixed 500 diagnostic. Completed regular and Besu CI remain recorded at their respective source revisions. [Verification and limits](STATUS.md#dashboard-static-file-responses).
 
@@ -63,6 +63,8 @@ The authenticated API quota now measures its existing 240-request/60-second fixe
 The actual RPC CLI now has a native in-flight receipt reorganization control: hold a genuine successful receipt, replace its containing block while the same process remains alive, retain the original reservation and queued nonce priority after contradiction, then recover on the replacement branch. Both CLI reorganization cases and strict typecheck passed locally; source `149bce7` passed all 1,682 regular CI tests, build, count and the aggregate gate. The Besu and extended-outage results retain their earlier source revisions. This tests existing guards without a production policy change and distinguishes discarded-branch inclusion from final-branch accounting. [Scope and limits](STATUS.md#actual-cli-in-flight-receipt-reorganization).
 
 The Besu workflow now has its own committed-snapshot and source-count preflight, including manual dispatch, before key generation or Docker startup. It retains the existing seventeen acceptance checks and job budget. Local committed-tree/count checks and independent review passed; actual CI evidence is recorded in [the preflight results](STATUS.md#independent-besu-provenance-preflight).
+
+Dashboard receipt snapshots identify missing recorded transaction and block values alongside the stored payment status. Server-rendered controls cover failed and review records with missing inclusion metadata and preserve numeric block zero. [Verification and limits](STATUS.md#receipt-labels-for-missing-stored-evidence).
 
 ## Next increments
 
