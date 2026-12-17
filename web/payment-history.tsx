@@ -63,7 +63,7 @@ export function PaymentHistoryRow({ row, overview, onOpen }: {
     </> : <><span className="exact-amount">Amount unavailable</span><small>Token unavailable</small></>}</td>
     <td><span className={'status ' + row.status}><i/>{row.status}</span></td>
     <td className="mono">{row.block_number ?? '—'}</td>
-    <td><button className="text-button" onClick={onOpen}>Receipt ↗</button></td>
+    <td><button type="button" className="text-button" aria-label={`Receipt for record ${row.id}`} onClick={onOpen}>Receipt ↗</button></td>
   </tr>;
 }
 

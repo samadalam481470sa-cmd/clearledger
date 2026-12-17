@@ -50,6 +50,19 @@ test('an invalid authorization row remains visible beside a valid payment withou
   assertNoPrivateFields(html);
 });
 
+test('receipt buttons distinguish payers sharing a payment ID when authorization is unavailable', () => {
+  const otherPayer = '0x' + '66'.repeat(20);
+  const rows = [good, { ...invalid, id: otherPayer + ':' + paymentId }];
+  const html = renderToStaticMarkup(React.createElement('table', null, React.createElement('tbody', null,
+    rows.map(row => React.createElement(PaymentHistoryRow, { key: row.id, row, overview: demo, onOpen: noop })))));
+  const buttons = [...html.matchAll(/<button\b([^>]*)>Receipt ↗<\/button>/g)].map(match => match[1]);
+  assert.equal(buttons.length, rows.length);
+  assert.deepEqual(buttons.map(attributes => attributes.match(/\baria-label="([^"]+)"/)?.[1]),
+    rows.map(row => 'Receipt for record ' + row.id));
+  assert.ok(buttons.every(attributes => /\btype="button"/.test(attributes)));
+  assertNoPrivateFields(html);
+});
+
 test('an invalid receipt preserves record provenance and snapshot time without reconstructing authorization fields from its ID', () => {
   const html = receiptMarkup(invalid, demo);
   for (const text of [warning, invalid.id, txHash, 'Amount unavailable', 'Token unavailable',
