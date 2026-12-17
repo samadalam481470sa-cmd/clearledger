@@ -101,3 +101,31 @@ test('comparison CLI help reads no database and exits normally', { timeout: 4500
       assert.deepEqual([databaseDigest(f.financial.db), databaseDigest(f.observations.db)], before);
     } finally { await stop(children); }
   }));
+
+test('the actual comparison CLI reports an output failure when its stdout reader closes', { timeout: 90000 }, async () =>
+  withComparisonFixture(async f => {
+    const children: Child[] = [];
+    try {
+      const before = [databaseDigest(f.financial.db), databaseDigest(f.observations.db)];
+      const changes = [totalChanges(f.financial.db), totalChanges(f.observations.db)];
+      const single = [f.financialPath, f.observationPath, f.key];
+      const modes = [['--help'], single, ['--batch', ...single]];
+      const results = [];
+      for (const args of modes) {
+        const handle = startObservationComparison(args, f.directory, child => children.push(child), { NODE_NO_WARNINGS: '1' });
+        const stdoutReader = handle.process.stdout;
+        assert.ok(stdoutReader);
+        // Close the parent read endpoint immediately after launch.
+        stdoutReader.destroy();
+        const exit = await within(handle.exit, 25000);
+        assert.equal(handle.closed, true);
+        assert.equal(handle.output.spawnFailed, false);
+        assert.equal(handle.output.overflow, false);
+        results.push({ ...exit, stdout: handle.output.stdout, diagnostics: handle.output.stderr.trimEnd().split(/\r?\n/) });
+      }
+      assert.deepEqual([databaseDigest(f.financial.db), databaseDigest(f.observations.db)], before);
+      assert.deepEqual([totalChanges(f.financial.db), totalChanges(f.observations.db)], changes);
+      assert.deepEqual(results, modes.map(() => ({ code: 1, signal: null, stdout: '',
+        diagnostics: ['Observation comparison stopped: output could not be written'] })));
+    } finally { await stop(children); }
+  }));
