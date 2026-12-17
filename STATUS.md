@@ -1,6 +1,6 @@
 # ClearLedger status
 
-Updated: December 16, 2026 (America/Chicago).
+Updated: December 17, 2026 (America/Chicago).
 
 ## Scope and constraints
 
@@ -481,7 +481,8 @@ Project writes are confined to the new `outputs/clearledger/` directory and task
 - Payment history and the transfer journal put the displayed page number in a polite, atomic status region. The page number follows the last successful page load. Loading and refresh cadence remain visible outside the region.
 - The server-rendered regression initially found zero page status regions (6/7 passed, exit 1, 1,191.5547 ms). With the update, **31/31** focused view and pager controller tests passed on Windows/Node 24.22.1 in **1,645.3321 ms**, with zero failures, skips, cancellations or todos. The new case passed in 4.1488 ms and checks latest and historical pages during idle and loading states. Existing controller cases cover page retention during unsuccessful loads and committing a page after a successful retry. Strict TypeScript checking and the Vite 7.3.7 build with 38 modules passed.
 - Source count generation and verification report **654,571 nonblank lines**. The application area has 176 files, 33,041 physical lines and 31,659 nonblank lines, including tests, comments and the attributed signature adaptation. The attributed Besu snapshot has 4,484 files, 714,385 physical lines and 622,912 nonblank lines.
-- Reviewed-source regular CI is pending at this source commit. The evidence covers rendered markup and controller state. Browser and screen-reader announcements are outside this verification.
+- Reviewed source `59ad0a8b2911125bc63139851905f451f67e64ad`, tree `f574fe80694c394e53a681ebe30d4986afbb5e5b`, passed all **1,722** regular Linux tests. Shards `154049665279` and `154049664907` passed **1,279/1,279** and **443/443** in **326,567.37062 ms** and **789,164.477749 ms**, with zero failures, cancellations, skips or todos. Each passed thirteen steps. Aggregate job `154055496461` passed three steps with `TEST_RESULT: success`. The titles retained all 1,721 earlier cases and added one regression, which passed in 1.747664 ms. Both shards verified the vendored tree, fresh install, Node 24.21.0/npm 11.19.0, strict TypeScript, Solidity 0.8.30/Paris, the 38-module dashboard build and count 654,571. [Completed regular CI](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/49977279489).
+- The evidence covers rendered markup and controller state. Browser and screen-reader announcements are outside this verification. This source ran regular CI. The latest Besu and extended recovery evidence belongs to `c5ad4b7` and `5115d1e`. [Besu evidence](#independent-besu-provenance-preflight) · [Extended recovery evidence](#longer-extended-receipt-outages).
 
 ## Receipt labels for missing stored evidence
 
