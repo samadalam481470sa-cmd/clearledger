@@ -70,7 +70,7 @@ interface PageNavigationProps {
 
 export function PageNavigation({ state, onNext, onPrevious, onRefresh }: PageNavigationProps) {
   return <div className="table-footer page-navigation">
-    <div><strong>Page {state.page}</strong><span>{state.loading ? 'Loading…' : state.page === 1 ? 'Latest page · refreshes every 5 seconds' : 'Historical page · automatic refresh paused'}</span></div>
+    <div><strong role="status" aria-atomic="true">Page {state.page}</strong><span>{state.loading ? 'Loading…' : state.page === 1 ? 'Latest page · refreshes every 5 seconds' : 'Historical page · automatic refresh paused'}</span></div>
     <div className="page-controls">
       <button className="secondary" onClick={onRefresh} disabled={state.loading}>↻ Refresh latest</button>
       <button className="secondary" onClick={onPrevious} disabled={state.loading || state.page <= 1}>← Newer</button>

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { AssetMetadataRegistry, AssetVolumes } from '../web/views.tsx';
+import { AssetMetadataRegistry, AssetVolumes, PageNavigation } from '../web/views.tsx';
 import { type AssetTotal, type Overview } from '../web/dashboard.ts';
 
 // Server-rendered presentation assertions do not establish browser layout or interactions.
@@ -82,5 +82,27 @@ test('zero-token and unknown-field registries hide all configured precision and 
     assert.ok(volumes.includes('base units'));
     assert.ok(!volumes.includes('class="asset-symbol"'));
     assert.ok(!volumes.includes('dUSD'));
+  }
+});
+
+test('page navigation announces the committed page separately from loading and refresh cadence', () => {
+  const cases = [
+    { page: 1, loading: false, helper: 'Latest page · refreshes every 5 seconds' },
+    { page: 1, loading: true, helper: 'Loading…' },
+    { page: 3, loading: false, helper: 'Historical page · automatic refresh paused' },
+    { page: 3, loading: true, helper: 'Loading…' }
+  ];
+  const noop = () => {};
+  for (const { page, loading, helper } of cases) {
+    const html = renderToStaticMarkup(React.createElement(PageNavigation, {
+      state: { page, loading, nextCursor: 'following-page' },
+      onNext: noop, onPrevious: noop, onRefresh: noop
+    }));
+    const regions = [...html.matchAll(/<([a-z]+)\b([^>]*\srole="status"[^>]*)>(.*?)<\/\1>/g)];
+    assert.equal(regions.length, 1);
+    const [, , attributes, contents] = regions[0];
+    assert.match(attributes, /\saria-atomic="true"/);
+    assert.equal(contents, 'Page ' + page);
+    assert.ok(html.includes('<span>' + helper + '</span>'));
   }
 });
