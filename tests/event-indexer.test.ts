@@ -150,6 +150,41 @@ test('loss of confirmation depth retains the saved checkpoint and stops as unava
   await refused(f, EventIndexEvidenceUnavailable);
 });
 
+test('confirmation loss during a log read preserves the committed prefix and retries the same block', async () => {
+  const f = fixture(3, { ...context, confirmations: 2 });
+  f.logs.set(1, [event(1)]);
+  f.logs.set(2, [event(2)]);
+  const descendant = f.headers.get(3)!;
+  const getLogs = f.provider.getLogs;
+  let head = 3;
+  f.provider.getBlockNumber = async () => head;
+  f.provider.getLogs = async filter => {
+    const logs = await getLogs(filter);
+    if (filter.fromBlock === 2) {
+      // Dropping the descendant leaves the selected block and its events canonical.
+      head = 2;
+      f.headers.delete(3);
+    }
+    return logs;
+  };
+
+  await assert.rejects(indexSettlementEvents(f.store, f.provider), EventIndexEvidenceUnavailable);
+  assert.deepEqual(f.store.checkpoint(), { number: 1, hash: blockHash(1) });
+  assert.deepEqual(f.store.appends.map(row => row.header.number), [1]);
+  assert.deepEqual(f.store.appends[0].events.map(row => row.paymentId), [hash(101)]);
+  const prefix = structuredClone(f.store.appends);
+
+  f.headers.set(3, { ...descendant, hash: hash(9999) });
+  f.provider.getLogs = getLogs;
+  head = 3;
+  assert.deepEqual(await indexSettlementEvents(f.store, f.provider), { fromBlock: 2, nextBlock: 3,
+    indexedBlocks: 1, indexedEvents: 1, confirmedHead: 2, checkpoint: { number: 2, hash: blockHash(2) } });
+  assert.deepEqual(f.store.appends.slice(0, 1), prefix);
+  assert.deepEqual(f.store.appends.map(row => row.header.number), [1, 2]);
+  assert.deepEqual(f.store.appends[1].events.map(row => row.paymentId), [hash(201)]);
+  assert.deepEqual(f.calls.filters.map(filter => filter.fromBlock), [1, 2, 2]);
+});
+
 test('wrong network or genesis refuses a pass before logs or writes', async () => {
   for (const wrongNetwork of [true, false]) {
     const f = fixture();

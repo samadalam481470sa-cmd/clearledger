@@ -28,7 +28,7 @@ A conservative cumulative-gas check now retains unresolved reservations or flags
 
 Fresh payment and journal cursors reject unsupported insertion maxima with fixed HTTP 400 errors while previously issued cursors retain their captured range. This preserves the ledger and does not add arbitrary 64-bit or mixed-nonpositive insertion support. [Boundary verification](STATUS.md#exact-pagination-range-boundaries).
 
-The count is 654,583 nonblank source lines, comprising 31,671 application-area lines and 622,912 attributed Besu lines, including comments and tests. The application area includes the attributed signature-check adaptation. Historical measurements and earlier failures remain tied to their recorded revisions in [STATUS.md](STATUS.md) and [VALIDATION.md](docs/VALIDATION.md).
+The count is 654,619 nonblank source lines, comprising 31,707 application-area lines and 622,912 attributed Besu lines, including comments and tests. The application area includes the attributed signature-check adaptation. Historical measurements and earlier failures remain tied to their recorded revisions in [STATUS.md](STATUS.md) and [VALIDATION.md](docs/VALIDATION.md).
 
 Dashboard static serving now completes directory requests with fixed 404 responses and reads regular files before sending success headers. Native HTTP controls preserve asset bytes/security headers and verify zero payment/RPC calls; generic filesystem failures use a fixed 500 diagnostic. Completed regular and Besu CI remain recorded at their respective source revisions. [Verification and limits](STATUS.md#dashboard-static-file-responses).
 
@@ -69,6 +69,8 @@ Dashboard receipt snapshots identify missing recorded transaction and block valu
 Payment history and journal pagination expose the committed page number through a status region. Server-rendered checks cover latest and historical states during loading and after a page load. [Verification and limits](STATUS.md#pagination-status-for-assistive-technology).
 
 Payment history receipt actions carry their full stored record keys in their accessible names. Server-rendered checks distinguish payers sharing a payment ID, including a row with unavailable authorization. [Verification and limits](STATUS.md#receipt-action-names-for-assistive-technology).
+
+The settlement observer samples confirmation depth again before each block append. If a target loses depth while its logs are read, the pass retains prior commits and a retry can resume at the same block. [Verification and limits](STATUS.md#observer-confirmation-depth-before-append).
 
 ## Next increments
 

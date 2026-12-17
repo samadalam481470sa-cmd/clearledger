@@ -160,8 +160,12 @@ export async function indexSettlementEvents(store: EventIndexStore, provider: Ev
     const logs = await rpc(() => provider.getLogs({ address: context.router,
       topics: [SETTLEMENT_TOPIC], fromBlock: number, toBlock: number }));
     const events = observations(logs, captured, context.router);
+    // The initial head bounds the pass. Check confirmation depth again before writing.
+    const freshHead = await rpc(() => provider.getBlockNumber());
+    if (!height(freshHead)) throw new EventIndexEvidenceInvalid();
     const reread = captureBlock(await rpc(() => provider.getBlock(number)), number);
     if (!sameBlock(captured, reread)) throw new EventIndexReorganization();
+    if (number > freshHead - context.confirmations + 1) throw new EventIndexEvidenceUnavailable();
     const committed = store.appendBlock(tip, captured.header, events);
     tip = checkpoint(committed.checkpoint, context);
     if (!tip || tip.number !== number || tip.hash !== captured.header.hash) throw new EventIndexEvidenceInvalid();
