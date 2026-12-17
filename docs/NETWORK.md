@@ -40,6 +40,8 @@ The Besu workflow runs the committed `upstream` Git-tree check immediately after
 
 Both push and manual-dispatch runs execute these gates independently of the regular test workflow. The workflow also watches `upstream/**` and `scripts/count-source.ts`. Count-report-only or test-only changes retain their existing trigger behavior; `docs/source-count.json` alone does not trigger a Besu run, and other source revisions can use manual dispatch.
 
+Reviewed source `c5ad4b72aa6e399916b64618e7bfc4d1ed0ab408` passed [Besu CI `49200938331`](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/49200938331), job `151358107967`, all seventeen job steps and all seventeen acceptance checks in 301,037 ms. The log confirms the pinned tree in step 3 before install and count 654,540 (31,628 application and 622,912 attributed Besu) in step 7 before generator step 10/Docker step 11. The shared job was verified on push; manual dispatch was not separately run. Same-source [regular CI `49200938377`](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/49200938377) retained all 1,720 tests and passed the aggregate gate.
+
 The preflight adds two job steps while retaining the existing seventeen financial/quorum/observer/comparison acceptance checks and fifteen-minute job bound. It verifies ClearLedger's included snapshot and reported source footprint. It does not build/test upstream Besu, independently attest the container's origin, or add production/failure-domain guarantees. [Source-bound verification](../STATUS.md#independent-besu-provenance-preflight).
 
 ## Executable acceptance checks
