@@ -145,6 +145,7 @@ const unreadableBusinessFields: [string, (payment: Payment) => string | Buffer][
   ['malformed JSON', () => 'PRIVATE_INVALID_JSON{'],
   ['null JSON', () => 'null'],
   ['array JSON', payment => JSON.stringify([payment])],
+  ['missing payment ID', payment => JSON.stringify({ ...payment, paymentId: undefined })],
   ['missing amount', payment => JSON.stringify({ ...payment, amount: undefined })],
   ['numeric amount', payment => JSON.stringify({ ...payment, amount: Number(payment.amount) })],
   ['BLOB JSON', payment => Buffer.from(JSON.stringify(payment))]
@@ -155,6 +156,35 @@ for (const [label, payload] of unreadableBusinessFields)
     store.db.prepare('UPDATE payments SET payload=? WHERE id=?').run(payload(JSON.parse(row.payload)), row.id);
     refuse();
   });
+
+for (const status of ['settled', 'review'] as const)
+  test(status + ' posting with a different retained payment ID makes every asset unavailable', () => {
+    const row = posted(1, status);
+    const healthy = posted(2, 'settled', otherToken, '7');
+    const payment = JSON.parse(row.payload) as Payment;
+    const { paymentId } = JSON.parse(healthy.payload) as Payment;
+    const update = store.db.prepare('UPDATE payments SET payload=? WHERE id=?');
+    assert.deepEqual(store.assetTotals(), expected(status));
+
+    update.run(JSON.stringify({ ...payment, paymentId }), row.id);
+    refuse();
+
+    update.run(row.payload, row.id);
+    const restored = snapshot();
+    assert.deepEqual(store.assetTotals(), expected(status));
+    assert.equal(snapshot(), restored);
+  });
+
+test('retained payment ID letter case preserves posted identity and exact totals', () => {
+  const row = posted(10, 'review'); posted(2, 'settled', otherToken, '7');
+  const payment = JSON.parse(row.payload) as Payment;
+  const paymentId = '0x' + payment.paymentId.slice(2).toUpperCase();
+  assert.notEqual(paymentId, payment.paymentId);
+  store.db.prepare('UPDATE payments SET payload=? WHERE id=?').run(JSON.stringify({ ...payment, paymentId }), row.id);
+  const before = snapshot();
+  assert.deepEqual(store.assetTotals(), expected('review'));
+  assert.equal(snapshot(), before);
+});
 
 const invalidAccounts = [
   ['zero debit account', '0x' + '00'.repeat(20), '0x' + '22'.repeat(20)],

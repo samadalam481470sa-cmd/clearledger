@@ -131,6 +131,29 @@ test('coherent case-preserving retained hashes remain readable with unrelated au
   assert.deepEqual(await read(), { status: 200, body: report }); assert.equal(rpcCalls, 0);
 });
 
+test('a different retained payment identity clears the HTTP and client totals report', async () => {
+  const { first, report } = baseline('review');
+  const good = await read();
+  assert.deepEqual(good, { status: 200, body: report });
+  const model = reduceTotals(emptyTotals(), { type: 'report', report: good.body });
+  const counts = { assets: 2, completed: 1, review: 1 };
+  assert.deepEqual(totalsCounts(model), counts);
+
+  const update = store.db.prepare('UPDATE payments SET payload=? WHERE id=?');
+  update.run(JSON.stringify({ ...JSON.parse(first.payload), paymentId: '0x' + '99'.repeat(32) }), first.id);
+  const invalid = await read();
+  assert.deepEqual(invalid, { status: 200, body: unavailable });
+  const refused = reduceTotals(model, { type: 'report', report: invalid.body });
+  assert.deepEqual(totalsCounts(refused), { assets: null, completed: null, review: null });
+  assert.equal(refused.integrityError, unavailable.integrityError);
+
+  update.run(first.payload, first.id);
+  const restored = await read();
+  assert.deepEqual(restored, { status: 200, body: report });
+  assert.deepEqual(totalsCounts(reduceTotals(refused, { type: 'report', report: restored.body })), counts);
+  assert.equal(rpcCalls, 0);
+});
+
 
 test('one transaction hash across posted assets clears the HTTP/client totals report', async t => {
   const { first, report } = baseline('review');

@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { isHexString, ZeroAddress } from 'ethers';
+import { isHexString, ZeroAddress, ZeroHash } from 'ethers';
 import { paymentKey, type Payment } from './payment.ts';
 
 export type Status = 'queued' | 'broadcast' | 'settled' | 'failed' | 'review';
@@ -211,7 +211,7 @@ export class Store {
     // An unjournaled review without recorded inclusion remains a valid state.
     for (const record of this.db.prepare(`
       SELECT 'invalid' AS kind,NULL AS token,NULL AS amount,NULL AS status,NULL AS tx_hash,NULL AS block_hash,
-        NULL AS debit_account,NULL AS credit_account,NULL AS payload
+        NULL AS debit_account,NULL AS credit_account,NULL AS payload,NULL AS payment_id
       WHERE EXISTS (
         SELECT 1 FROM payments p
         WHERE (p.status='settled' OR (p.status='review' AND
@@ -234,7 +234,7 @@ export class Store {
         HAVING COUNT(*) > 1
       )
       UNION ALL
-      SELECT 'asset',j.token,j.amount,p.status,j.tx_hash,j.block_hash,j.debit_account,j.credit_account,p.payload
+      SELECT 'asset',j.token,j.amount,p.status,j.tx_hash,j.block_hash,j.debit_account,j.credit_account,p.payload,p.id
       FROM journals j JOIN payments p ON p.id=j.payment_id
       WHERE p.status IN ('settled','review')
     `).iterate()) {
@@ -244,12 +244,15 @@ export class Store {
         !isPostingAddress(record.credit_account) || record.debit_account.toLowerCase() === record.credit_account.toLowerCase() ||
         typeof record.amount !== 'string' || !/^[1-9][0-9]{0,77}(?![\s\S])/.test(record.amount) ||
         typeof record.payload !== 'string') throw new JournalIntegrityError();
-      // Compare only the business fields copied into the journal at finalization.
+      // Bind the retained transfer fields and payment ID to the posted record.
       let payment: Partial<Payment> | null;
       try { payment = JSON.parse(record.payload); }
       catch { throw new JournalIntegrityError(); }
       if (!payment || typeof payment !== 'object' || payment.token !== record.token || payment.payer !== record.debit_account ||
         payment.payee !== record.credit_account || payment.amount !== record.amount) throw new JournalIntegrityError();
+      const paymentId = payment.paymentId;
+      if (typeof paymentId !== 'string' || paymentId === ZeroHash || !/^0x[0-9a-fA-F]{64}(?![\s\S])/.test(paymentId) ||
+        paymentKey({ payer: record.debit_account, paymentId }) !== record.payment_id) throw new JournalIntegrityError();
       const amount = BigInt(record.amount);
       if (amount >= 2n ** 256n) throw new JournalIntegrityError();
       const token = record.token.toLowerCase();

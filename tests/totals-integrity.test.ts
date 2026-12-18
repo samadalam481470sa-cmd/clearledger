@@ -79,8 +79,8 @@ for (const status of ['queued', 'broadcast', 'failed'] as Status[]) test('journa
 
 test('totals validate journal structure without requiring unrelated payment fields', () => {
   const id = seed(1);
-  const { token, payer, payee, amount } = JSON.parse(store.get(id)!.payload) as Payment;
-  store.db.prepare('UPDATE payments SET payload=? WHERE id=?').run(JSON.stringify({ token, payer, payee, amount }), id);
+  const { paymentId, token, payer, payee, amount } = JSON.parse(store.get(id)!.payload) as Payment;
+  store.db.prepare('UPDATE payments SET payload=? WHERE id=?').run(JSON.stringify({ paymentId, token, payer, payee, amount }), id);
   const before = snapshot(); assert.equal(store.assetTotals()[0].settledBaseUnits, '125000000');
   assert.deepEqual(snapshot(), before);
 });

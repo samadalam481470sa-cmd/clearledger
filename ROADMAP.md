@@ -28,7 +28,7 @@ A conservative cumulative-gas check now retains unresolved reservations or flags
 
 Fresh payment and journal cursors reject unsupported insertion maxima with fixed HTTP 400 errors while previously issued cursors retain their captured range. This preserves the ledger and does not add arbitrary 64-bit or mixed-nonpositive insertion support. [Boundary verification](STATUS.md#exact-pagination-range-boundaries).
 
-The count is 654,662 nonblank source lines, comprising 31,750 application-area lines and 622,912 attributed Besu lines, including comments and tests. The application area includes the attributed signature-check adaptation. Historical measurements and earlier failures remain tied to their recorded revisions in [STATUS.md](STATUS.md) and [VALIDATION.md](docs/VALIDATION.md).
+The count is 654,711 nonblank source lines, comprising 31,799 application-area lines and 622,912 attributed Besu lines, including comments and tests. The application area includes the attributed signature-check adaptation. Historical measurements and earlier failures remain tied to their recorded revisions in [STATUS.md](STATUS.md) and [VALIDATION.md](docs/VALIDATION.md).
 
 Dashboard static serving now completes directory requests with fixed 404 responses and reads regular files before sending success headers. Native HTTP controls preserve asset bytes/security headers and verify zero payment/RPC calls; generic filesystem failures use a fixed 500 diagnostic. Completed regular and Besu CI remain recorded at their respective source revisions. [Verification and limits](STATUS.md#dashboard-static-file-responses).
 
@@ -73,6 +73,8 @@ Payment history receipt actions carry their full stored record keys in their acc
 The settlement observer samples confirmation depth again before each block append. If a target loses depth while its logs are read, the pass retains prior commits and a retry can resume at the same block. [Verification and limits](STATUS.md#observer-confirmation-depth-before-append).
 
 The offline journal comparison CLI reports stdout write failures with a fixed diagnostic and exit code 1. A native test closes the output reader in help, single-record and batch modes and checks both databases. [Verification and limits](STATUS.md#saved-comparison-stdout-failure).
+
+Posted totals verify that the saved payer and payment ID match the stored record key. An identity disagreement clears the full totals report without changing the ledger. [Verification and limits](STATUS.md#posted-payment-identity-in-totals).
 
 ## Next increments
 
