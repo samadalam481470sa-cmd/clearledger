@@ -1,6 +1,6 @@
 # ClearLedger status
 
-Updated: December 17, 2026 (America/Chicago).
+Updated: December 18, 2026 (America/Chicago).
 
 ## Scope and constraints
 
@@ -475,6 +475,14 @@ Project writes are confined to the new `outputs/clearledger/` directory and task
 
 - Extended Linux job `132765327224` passed all 10 steps on source `a0c13705da1434864e3f899eb15bf30dee398e64` and tree `60114eb751b60d0ddf1a937593040f0477867b99`. Its focused case passed in 653,219.816626 ms. Before and after restart it observed 322,696 and 322,559 ms respectively, with 60 bursts, 720 HTTP 200 responses, 296 invariant observations and 318 failed receipt attempts per window. Each window logged 21 failed receipts after its boundary. Combined active observation was 645,255 ms within a 646,229 ms receipt-route outage. The 871 ms closed-to-ready gap and one startup receipt attempt were excluded. All 1,440 reads passed the existing response and ledger assertions. Both payments settled with two journals and reconciliation 2/0. [Extended outage CI](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/43698870254).
 - Regular Linux job `132765327427` passed all 1,130 tests in 553,315.576838 ms with zero failures or skips on the same source. The default case passed in 189,736.254183 ms with 432 HTTP 200 responses and 183,006 ms of active observation. Fresh install, strict typecheck, Solidity 0.8.30 targeting Paris, the 35-module dashboard build and source count passed. The latest Besu result remains tied to the prior gas allowance revision. [Regular CI](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/43698870256).
+
+## Payment acceptance head timestamp
+
+- Fresh payment acceptance requires the latest block timestamp to be a nonnegative safe integer before comparing its signed deadline. A malformed timestamp produces the fixed upstream HTTP 503 response. The server computes the inclusive expiry and seven-day limit in bigint. A missing latest block keeps its existing HTTP 422 response. A second request that commits the same key while the first lookup waits still determines replay or conflict after signature validation.
+- The pre-fix Windows suite passed **12 of 16** cases in **4,013.9408 ms**. A negative or unsafe timestamp allowed a fresh payment, a fractional timestamp returned a conversion diagnostic, and rounding admitted a deadline one second beyond seven days at the maximum safe timestamp.
+- The fixed 16-case acceptance suite passed on Windows with Node 24.22.1 in **2,969.6789 ms**. Negative and unsafe timestamp responses preserved the empty ledger and write count, and the same signed requests queued once after healthy reads. The exact seven-day boundary queued once and the next second produced HTTP 422 without writes. The fractional overlap controls retained HTTP 200 replay and HTTP 409 conflict. The combined acceptance, HTTP RPC error and actual development-EVM overlap suites passed **51/51** in **37,966.4329 ms** with zero failures, cancellations, skips or todos. Strict TypeScript passed.
+- The verified count is **654,777 nonblank source lines**. The application area comprises 176 files, 33,264 physical and 31,865 nonblank lines. Besu contributes 4,484 files, 714,385 physical and 622,912 attributed nonblank lines. The count includes comments, tests and the attributed application signature adaptation.
+- Regular and Besu CI are pending at this source commit. The new tests exercise the HTTP and SQLite acceptance path using a controlled provider and offline signature checks. Their timestamps are synthetic application-level inputs.
 
 ## Posted payment identity in totals
 

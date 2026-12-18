@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { getBigInt, isHexString, keccak256, Transaction, type Interface, type JsonRpcProvider, type Wallet, type TypedDataDomain, type TransactionReceipt, type Block } from 'ethers';
+import { getBigInt, isHexString, keccak256, makeError, Transaction, type Interface, type JsonRpcProvider, type Wallet, type TypedDataDomain, type TransactionReceipt, type Block } from 'ethers';
 import { digest, domain, paymentKey, paymentSchema, submissionSchema, type Payment } from './payment.ts';
 import { computeReceiptLogsBloom } from './receipt-bloom.ts';
 import { Store, type RecordRow } from './store.ts';
@@ -93,8 +93,11 @@ export class PaymentService {
       try {
         const block = await this.provider.getBlock('latest');
         if (!block) throw new Error('Chain unavailable');
-        if (BigInt(payment.deadline) < BigInt(block.timestamp)) throw new Error('Authorization expired');
-        if (BigInt(payment.deadline) > BigInt(block.timestamp + 7 * 86400)) throw new Error('Deadline exceeds seven days');
+        if (!hasValidBlockTimestamp(block)) throw makeError('Latest block timestamp is invalid', 'BAD_DATA',
+          { value: '[redacted block timestamp]' });
+        const latestTimestamp = BigInt(block.timestamp), deadline = BigInt(payment.deadline);
+        if (deadline < latestTimestamp) throw new Error('Authorization expired');
+        if (deadline > latestTimestamp + 7n * 86_400n) throw new Error('Deadline exceeds seven days');
       } catch (error) {
         // Another request can commit this key while the block lookup is pending.
         if (!this.store.get(id)) throw error;

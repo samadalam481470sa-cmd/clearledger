@@ -12,6 +12,7 @@ const routerAddress = '0x' + '44'.repeat(20);
 const timestamp = 1_800_000_000;
 const deadline = timestamp + 60;
 const healthyBlock = { timestamp };
+const unavailable = { status: 503, body: { error: 'Upstream RPC unavailable; check payment history before retrying' } };
 const faults = [
   {
     label: 'expired deadline',
@@ -26,7 +27,12 @@ const faults = [
   {
     label: 'latest-block timeout',
     read() { throw Object.assign(new Error('Private fixture transport detail'), { code: 'TIMEOUT' }); },
-    firstResponse: { status: 503, body: { error: 'Upstream RPC unavailable; check payment history before retrying' } }
+    firstResponse: unavailable
+  },
+  {
+    label: 'fractional latest-block timestamp',
+    read: () => ({ timestamp: timestamp + 0.5 }),
+    firstResponse: unavailable
   }
 ] as const;
 type ReadBlock = (read: number) => { timestamp: number } | null | Promise<{ timestamp: number } | null>;
@@ -42,7 +48,7 @@ function gate() {
 async function withApi(readBlock: ReadBlock, run: (fixture: {
   store: Store;
   service: PaymentService;
-  sign(amount: string): Promise<{ payment: Payment; signature: string }>;
+  sign(amount: string, signedDeadline?: string): Promise<{ payment: Payment; signature: string }>;
   post(input: { payment: Payment; signature: string }): Promise<{ status: number; body: unknown }>;
   counts(): { blockReads: number; signatureChecks: number };
 }) => Promise<void>) {
@@ -74,10 +80,10 @@ async function withApi(readBlock: ReadBlock, run: (fixture: {
     const url = 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/api/payments';
     await run({
       store, service,
-      async sign(amount) {
+      async sign(amount, signedDeadline = String(deadline)) {
         const payment: Payment = {
           payer: payer.address, payee: '0x' + '22'.repeat(20), token: '0x' + '33'.repeat(20),
-          paymentId: '0x' + '55'.repeat(32), amount, nonce: '0', deadline: String(deadline)
+          paymentId: '0x' + '55'.repeat(32), amount, nonce: '0', deadline: signedDeadline
         };
         return { payment, signature: await payer.signTypedData(service.signingDomain, paymentTypes, payment) };
       },
@@ -155,9 +161,69 @@ for (const fault of faults) {
 
   test('new payment retains the rejection for ' + fault.label, { timeout: 10000 }, async () => {
     await withApi(fault.read, async ({ store, sign, post, counts }) => {
+      const writes = store.db.prepare('SELECT total_changes() AS count');
+      const before = writes.get();
       assert.deepEqual(await post(await sign('125')), fault.firstResponse);
       assert.deepEqual(store.list(), []);
       assert.deepEqual(store.events(), []);
+      assert.deepEqual(store.journals(), []);
+      assert.deepEqual(writes.get(), before);
+      assert.deepEqual(counts(), { blockReads: 1, signatureChecks: 1 });
+    });
+  });
+}
+
+for (const fixture of [
+  { label: 'negative', malformed: -1, healthy: 0 },
+  { label: 'unsafe', malformed: Number.MAX_SAFE_INTEGER + 1, healthy: Number.MAX_SAFE_INTEGER }
+]) {
+  test(fixture.label + ' latest-block timestamp refuses a fresh payment until a healthy retry',
+    { timeout: 10000 }, async () => {
+      await withApi(read => ({ timestamp: read === 1 ? fixture.malformed : fixture.healthy }),
+        async ({ store, service, sign, post, counts }) => {
+          const input = await sign('125', String(BigInt(fixture.healthy) + 60n));
+          const writes = store.db.prepare('SELECT total_changes() AS count');
+          const before = writes.get();
+          assert.deepEqual(await post(input), unavailable);
+          assert.deepEqual(store.list(), []);
+          assert.deepEqual(store.events(), []);
+          assert.deepEqual(store.journals(), []);
+          assert.deepEqual(writes.get(), before);
+          assert.deepEqual(counts(), { blockReads: 1, signatureChecks: 1 });
+
+          const response = await post(input);
+          const committed = store.get(paymentKey(input.payment));
+          assert.ok(committed);
+          assert.deepEqual(response, { status: 202, body: { replay: false, payment: service.publicRow(committed) } });
+          assert.deepEqual(store.list(), [committed]);
+          assert.deepEqual(store.events().map(event => event.action), ['accepted']);
+          assert.deepEqual(counts(), { blockReads: 2, signatureChecks: 2 });
+        });
+    });
+}
+
+for (const overBy of [0n, 1n]) {
+  const title = overBy === 0n ? 'exact seven-day deadline is accepted at the maximum safe head timestamp'
+    : 'a deadline one second beyond seven days is refused at the maximum safe head timestamp';
+  test(title, { timeout: 10000 }, async () => {
+    const latestTimestamp = Number.MAX_SAFE_INTEGER;
+    await withApi(() => ({ timestamp: latestTimestamp }), async ({ store, service, sign, post, counts }) => {
+      const input = await sign('125', String(BigInt(latestTimestamp) + 7n * 86400n + overBy));
+      const writes = store.db.prepare('SELECT total_changes() AS count');
+      const before = writes.get();
+      const response = await post(input);
+      if (overBy === 0n) {
+        const committed = store.get(paymentKey(input.payment));
+        assert.ok(committed);
+        assert.deepEqual(response, { status: 202, body: { replay: false, payment: service.publicRow(committed) } });
+        assert.deepEqual(store.list(), [committed]);
+        assert.deepEqual(store.events().map(event => event.action), ['accepted']);
+      } else {
+        assert.deepEqual(response, { status: 422, body: { error: 'Deadline exceeds seven days' } });
+        assert.deepEqual(store.list(), []);
+        assert.deepEqual(store.events(), []);
+        assert.deepEqual(writes.get(), before);
+      }
       assert.deepEqual(store.journals(), []);
       assert.deepEqual(counts(), { blockReads: 1, signatureChecks: 1 });
     });
