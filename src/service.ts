@@ -265,21 +265,34 @@ export class PaymentService {
       !hasConsistentLogsBloomShape(receipt)) return;
     // A reverted top-level execution cannot leave receipt logs.
     if (receipt.status === 0 && receipt.logs.length !== 0) return;
+    const hasDepth = (head: number) => Number.isSafeInteger(head) && head >= receipt.blockNumber &&
+      head - receipt.blockNumber >= this.confirmations - 1;
+    const matchesBlock = (block: Block | null) => !!block &&
+      matchesCanonicalBlock(receipt, block) && blockGasPriceEvidence(receipt, block, transaction) === 'matching' &&
+      (receipt.status === 0 || blockMeetsDeadline(block, p.deadline));
     const latest = await this.provider.getBlockNumber();
     this.assertConfirmationRowUnchanged(row);
-    if (!Number.isSafeInteger(latest) || latest < receipt.blockNumber ||
-      latest - receipt.blockNumber < this.confirmations - 1) return;
+    if (!hasDepth(latest)) return;
     const canonical = await this.provider.getBlock(receipt.blockNumber);
     this.assertConfirmationRowUnchanged(row);
-    if (!canonical || !matchesCanonicalBlock(receipt, canonical) ||
-      blockGasPriceEvidence(receipt, canonical, transaction) !== 'matching') return;
-    if (receipt.status === 0) {
+    if (!matchesBlock(canonical)) return;
+    const evidence = receipt.status === 0 ? 'reverted' : this.settlementEvidence(p, receipt);
+    if (evidence === 'inconsistent' ||
+      (evidence !== 'reverted' && computeReceiptLogsBloom(receipt.logs) !== receipt.logsBloom.toLowerCase())) return;
+    if (this.confirmations > 1) {
+      // A descendant can roll back while the receipt's own block stays canonical.
+      const freshHead = await this.provider.getBlockNumber();
+      this.assertConfirmationRowUnchanged(row);
+      if (!hasDepth(freshHead)) return;
+      // Keep canonical inclusion as the last chain check before deciding.
+      const refreshedBlock = await this.provider.getBlock(receipt.blockNumber);
+      this.assertConfirmationRowUnchanged(row);
+      if (!matchesBlock(refreshedBlock)) return;
+    }
+    if (evidence === 'reverted') {
       this.store.setStatus(row.id, 'failed', 'Transaction reverted on chain');
       return;
     }
-    if (!blockMeetsDeadline(canonical, p.deadline)) return;
-    const evidence = this.settlementEvidence(p, receipt);
-    if (evidence === 'inconsistent' || computeReceiptLogsBloom(receipt.logs) !== receipt.logsBloom.toLowerCase()) return;
     if (evidence === 'missing') {
       this.store.setStatus(row.id, 'review', 'Receipt does not contain the expected settlement event');
       return;

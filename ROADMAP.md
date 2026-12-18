@@ -28,7 +28,7 @@ A conservative cumulative-gas check now retains unresolved reservations or flags
 
 Fresh payment and journal cursors reject unsupported insertion maxima with fixed HTTP 400 errors while previously issued cursors retain their captured range. This preserves the ledger and does not add arbitrary 64-bit or mixed-nonpositive insertion support. [Boundary verification](STATUS.md#exact-pagination-range-boundaries).
 
-The count is 654,777 nonblank source lines, comprising 31,865 application-area lines and 622,912 attributed Besu lines, including comments and tests. The application area includes the attributed signature-check adaptation. Historical measurements and earlier failures remain tied to their recorded revisions in [STATUS.md](STATUS.md) and [VALIDATION.md](docs/VALIDATION.md).
+The count is 654,863 nonblank source lines, comprising 31,951 application-area lines and 622,912 attributed Besu lines, including comments and tests. The application area includes the attributed signature-check adaptation. Historical measurements and earlier failures remain tied to their recorded revisions in [STATUS.md](STATUS.md) and [VALIDATION.md](docs/VALIDATION.md).
 
 Dashboard static serving now completes directory requests with fixed 404 responses and reads regular files before sending success headers. Native HTTP controls preserve asset bytes/security headers and verify zero payment/RPC calls; generic filesystem failures use a fixed 500 diagnostic. Completed regular and Besu CI remain recorded at their respective source revisions. [Verification and limits](STATUS.md#dashboard-static-file-responses).
 
@@ -77,6 +77,8 @@ The offline journal comparison CLI reports stdout write failures with a fixed di
 Posted totals verify that the saved payer and payment ID match the stored record key. An identity disagreement clears the full totals report without changing the ledger. [Verification and limits](STATUS.md#posted-payment-identity-in-totals).
 
 Fresh payment acceptance rejects malformed latest-block timestamps and compares the signed deadline against an exact seven-day window. The HTTP controls preserve signed retry and conflict behavior during overlapping requests. [Verification and limits](STATUS.md#payment-acceptance-head-timestamp).
+
+Multi-confirmation settlement rechecks depth and canonical inclusion before resolving the reservation. A depth loss or target replacement preserves nonce priority until a later tick receives coherent evidence. [Verification and limits](STATUS.md#payment-confirmation-depth-refresh).
 
 ## Next increments
 

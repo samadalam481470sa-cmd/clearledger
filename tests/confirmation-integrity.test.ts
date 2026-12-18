@@ -300,7 +300,7 @@ test('a same-value update during the followup receipt preserves normal rebroadca
     store.db.prepare('UPDATE payments SET signature=signature WHERE id=?').run(firstId);
   });
   await assertFreshRecovery(race.worker);
-  assert.deepEqual(race.reads, { receipt: 2, broadcast: 1, head: 1, block: 1 });
+  assert.deepEqual(race.reads, { receipt: 2, broadcast: 1, head: 2, block: 2 });
   assert.equal(Number(store.db.prepare('SELECT total_changes() AS count').get()!.count), beforeChanges + 4);
 });
 test('unchanged BLOB metadata does not cause reference-identity rejection during healthy confirmation', async () => {
@@ -310,7 +310,7 @@ test('unchanged BLOB metadata does not cause reference-identity rejection during
   assert.ok(a instanceof Uint8Array && b instanceof Uint8Array); assert.notEqual(a, b); assert.deepEqual(a, b);
   const race = confirmationRace('block', () => {});
   await assertFreshRecovery(race.worker);
-  assert.deepEqual(race.reads, { receipt: 1, broadcast: 0, head: 1, block: 1 });
+  assert.deepEqual(race.reads, { receipt: 1, broadcast: 0, head: 2, block: 2 });
 });
 
 for (const field of ['transactionHash', 'blockHash'] as const) {
@@ -605,7 +605,7 @@ for (const [description, timestamp] of [
     assert.equal(store.journal(firstId)?.tx_hash, txHash);
     assert.equal(store.journals().length, 1);
     assert.equal(store.events().filter(event => event.action === 'settled').length, 1);
-    assert.equal(blockReads, 3);
+    assert.equal(blockReads, 4);
   });
 }
 
@@ -643,14 +643,14 @@ for (const [description, timestamp] of [
     assert.equal(failed.raw_tx, original.raw_tx); assert.equal(failed.tx_hash, original.tx_hash);
     assert.equal(store.journals().length, 0);
     assert.equal(store.events().filter(event => event.action === 'failed').length, 1);
-    assert.equal(preflights, 1); assert.equal(signing, 0); assert.equal(blockReads, 3);
+    assert.equal(preflights, 1); assert.equal(signing, 0); assert.equal(blockReads, 4);
     const resolved = privateProjection();
     await assert.rejects(worker.tick(), /Queued nonce was allocated too early/);
     assert.ok(privateProjection() === resolved, 'Retrying the proven revert changed its resolved projection');
     assert.equal(store.get(secondId!)!.status, 'queued');
     assert.equal(store.get(secondId!)!.raw_tx, null); assert.equal(store.get(secondId!)!.tx_hash, null);
     assert.equal(store.events().filter(event => event.action === 'failed').length, 1);
-    assert.equal(preflights, 2); assert.equal(signing, 0); assert.equal(blockReads, 3);
+    assert.equal(preflights, 2); assert.equal(signing, 0); assert.equal(blockReads, 4);
   });
 }
 
@@ -669,7 +669,7 @@ for (const [description, timestamp] of [['zero', 0], ['maximum safe integer', Nu
     const resolved = privateProjection();
     await worker.tick();
     assert.ok(privateProjection() === resolved, 'A repeated synthetic revert changed its resolved projection');
-    assert.equal(preflights, 0); assert.equal(signing, 0); assert.equal(blockReads, 1);
+    assert.equal(preflights, 0); assert.equal(signing, 0); assert.equal(blockReads, 2);
   });
 }
 
@@ -771,7 +771,7 @@ for (const status of [0, 1]) {
     await service().tick();
     assert.equal(store.get(firstId)!.status, status === 1 ? 'settled' : 'failed');
     assert.equal(store.journals().length, status);
-    assert.equal(blockReads, 1);
+    assert.equal(blockReads, 2);
   });
 }
 
@@ -795,7 +795,7 @@ for (const [description, overrides] of [
     assert.equal(store.journal(firstId)?.tx_hash, txHash);
     assert.equal(store.journals().length, 1);
     assert.equal(store.events().filter(event => event.action === 'settled').length, 1);
-    assert.equal(blockReads, 3);
+    assert.equal(blockReads, 4);
   });
 }
 
@@ -822,7 +822,7 @@ for (const status of [0, 1]) {
     assert.equal(store.get(firstId)!.raw_tx, raw);
     assert.equal(store.journals().length, status);
     assert.equal(store.events().filter(event => event.action === outcome).length, 1);
-    assert.equal(blockReads, 1);
+    assert.equal(blockReads, 2);
   });
 }
 
@@ -844,7 +844,7 @@ for (const [description, baseFee] of [
     assert.equal(store.journal(firstId)?.tx_hash, txHash);
     assert.equal(store.journals().length, 1);
     assert.equal(store.events().filter(event => event.action === 'settled').length, 1);
-    assert.equal(blockReads, 3);
+    assert.equal(blockReads, 4);
   });
 }
 
@@ -991,7 +991,7 @@ for (const field of ['blobGasUsed', 'blobGasPrice'] as const) {
     assert.equal(failed.tx_hash, txHash);
     assert.equal(store.journals().length, 0);
     assert.equal(store.events().filter(event => event.action === 'failed').length, 1);
-    assert.equal(blockReads, 1);
+    assert.equal(blockReads, 2);
   });
 }
 
@@ -1012,8 +1012,8 @@ test('a reported revert claiming a creation address waits for consistent call ev
   assert.ok(failed.raw_tx === raw && failed.tx_hash === txHash);
   await assert.rejects(worker.tick(), /Queued nonce was allocated too early/);
   assert.deepEqual(store.get(firstId), failed);
-  assert.equal(headReads, 1);
-  assert.equal(blockReads, 1);
+  assert.equal(headReads, 2);
+  assert.equal(blockReads, 2);
   assert.equal(store.journals().length, 0);
   assert.equal(store.events().filter(event => event.action === 'failed').length, 1);
 });
@@ -1142,6 +1142,85 @@ test('successful receipt waits for confirmation depth and then journals once', a
   assert.equal(store.get(firstId)!.status, 'settled');
   assert.equal(store.journals().length, 1);
   assert.equal(store.events().filter(event => event.action === 'settled').length, 1);
+});
+
+for (const outcome of ['settled', 'failed', 'review'] as const) {
+  test('confirmation depth loss during canonical block lookup postpones ' + outcome, async () => {
+    if (outcome === 'failed') setReceiptStatus(0);
+    if (outcome === 'review') {
+      receipt.logs = [];
+      receipt.logsBloom = emptyLogsBloom;
+    }
+    queueAnother();
+    const before = privateProjection();
+    const worker = service({ getBlock: async (number: number) => {
+      assert.equal(number, canonical.number);
+      blockReads++;
+      if (blockReads === 1) {
+        await Promise.resolve();
+        latest = canonical.number;
+      }
+      return canonical;
+    } });
+
+    const firstTick = await Promise.allSettled([worker.tick()]);
+    assert.equal(store.get(firstId)!.status, 'broadcast');
+    assert.equal(firstTick[0].status, 'fulfilled');
+    await worker.tick();
+    assert.equal(latest, 17);
+    assert.equal(blockReads, 1);
+    assert.ok(privateProjection() === before, 'Depth loss changed the durable reservation or queued successor');
+    assert.equal(preflights, 0);
+    assert.equal(signing, 0);
+
+    latest = 18;
+    // Once the reservation resolves, the fixture stops the still-queued successor at preflight.
+    await assert.rejects(worker.tick(), /Queued nonce was allocated too early/);
+    assert.equal(store.get(firstId)!.status, outcome);
+    assert.ok(store.get(firstId)!.raw_tx === raw && store.get(firstId)!.tx_hash === txHash);
+    assert.equal(store.journals().length, outcome === 'settled' ? 1 : 0);
+    if (outcome === 'settled') {
+      assert.equal(store.journal(firstId)!.tx_hash, txHash);
+      assert.equal(store.journal(firstId)!.amount, payment.amount);
+    }
+    assert.equal(store.get(secondId!)!.status, 'queued');
+    assert.equal(store.get(secondId!)!.raw_tx, null);
+    assert.equal(store.get(secondId!)!.tx_hash, null);
+    assert.equal(store.events().filter(event => event.action === outcome).length, 1);
+    const recovered = privateProjection();
+    await assert.rejects(worker.tick(), /Queued nonce was allocated too early/);
+    assert.ok(privateProjection() === recovered, 'Retry changed an already resolved reservation');
+    assert.equal(signing, 0);
+  });
+}
+
+test('canonical replacement during confirmation depth refresh preserves the broadcast', async () => {
+  queueAnother();
+  const before = privateProjection();
+  const replacementHash = '0x' + '89'.repeat(32);
+  let headReads = 0;
+  const worker = service({ getBlockNumber: async () => {
+    headReads++;
+    if (headReads === 2) {
+      await Promise.resolve();
+      canonical = { ...canonical, hash: replacementHash };
+    }
+    return latest;
+  } });
+
+  const firstTick = await Promise.allSettled([worker.tick()]);
+  assert.equal(store.get(firstId)!.status, 'broadcast');
+  assert.equal(firstTick[0].status, 'fulfilled');
+  assert.equal(headReads, 2);
+  assert.equal(blockReads, 2);
+  assert.ok(privateProjection() === before, 'Replacement block changed the durable reservation or queued successor');
+  assert.equal(preflights, 0);
+  assert.equal(signing, 0);
+
+  receipt.blockHash = replacementHash;
+  receipt.logs[0].blockHash = replacementHash;
+  await assertFreshRecovery(worker);
+  assert.equal(store.journal(firstId)!.block_hash, replacementHash);
 });
 
 test('matching receipt addresses, hashes and event bytes remain valid across hexadecimal case', async () => {
