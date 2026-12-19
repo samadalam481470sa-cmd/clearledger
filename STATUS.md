@@ -1,6 +1,6 @@
 # ClearLedger status
 
-Updated: December 18, 2026 (America/Chicago).
+Updated: December 19, 2026 (America/Chicago).
 
 ## Scope and constraints
 
@@ -475,6 +475,15 @@ Project writes are confined to the new `outputs/clearledger/` directory and task
 
 - Extended Linux job `132765327224` passed all 10 steps on source `a0c13705da1434864e3f899eb15bf30dee398e64` and tree `60114eb751b60d0ddf1a937593040f0477867b99`. Its focused case passed in 653,219.816626 ms. Before and after restart it observed 322,696 and 322,559 ms respectively, with 60 bursts, 720 HTTP 200 responses, 296 invariant observations and 318 failed receipt attempts per window. Each window logged 21 failed receipts after its boundary. Combined active observation was 645,255 ms within a 646,229 ms receipt-route outage. The 871 ms closed-to-ready gap and one startup receipt attempt were excluded. All 1,440 reads passed the existing response and ledger assertions. Both payments settled with two journals and reconciliation 2/0. [Extended outage CI](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/43698870254).
 - Regular Linux job `132765327427` passed all 1,130 tests in 553,315.576838 ms with zero failures or skips on the same source. The default case passed in 189,736.254183 ms with 432 HTTP 200 responses and 183,006 ms of active observation. Fresh install, strict typecheck, Solidity 0.8.30 targeting Paris, the 35-module dashboard build and source count passed. The latest Besu result remains tied to the prior gas allowance revision. [Regular CI](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/43698870256).
+
+## Fixed-price receipts and block base fees
+
+- For legacy and access-list transactions, a supplied containing-block base fee must be a nonnegative bigint at or below the signed fixed gas price. An omitted or null base fee keeps historical fixed-price blocks compatible. Type-2 fee calculation retains its existing rule. The checker reuses the block reads already used by confirmation and reconciliation.
+- Before the fix, all four focused tests failed in **1,940.9066 ms**. At a reported base fee of 3 with a signed price of 2, the worker consumed a type-0 success or type-1 revert reservation. Reconciliation reported zero exceptions for either signed type despite the fee contradiction.
+- The **64-case** signed-envelope suite passed on Windows with Node 24.22.1 in **3,903.6541 ms** with no failures, cancellations, skips or todos. High, negative and malformed fees preserved signed bytes, audit and the independent queue. Equality resolved the successful reservation with one journal and the reverted reservation with one failure audit. Omitted, null and equal fees preserved posted state during reconciliation. A higher fee flagged one review for each type and left its original journal intact.
+- The combined confirmation, reconciliation and signed recovery suites passed **544/544** in **25,379.4883 ms** with zero failures, cancellations, skips or todos. This includes the existing actual RPC CLI envelope recovery case. Strict TypeScript passed.
+- Source count verification reports **654,925 nonblank source lines**. The application area has 176 files, 33,424 physical and 32,013 nonblank lines. Attributed Besu has 4,484 files, 714,385 physical and 622,912 nonblank lines. Counts include comments, tests and the attributed signature adaptation.
+- Regular and Besu CI are pending at this source commit. The new tests use offline-signed envelopes and synthetic provider evidence. The check evaluates local consistency when a receipt and block are available. It does not identify the active fork or independently verify the chain.
 
 ## Payment confirmation depth refresh
 

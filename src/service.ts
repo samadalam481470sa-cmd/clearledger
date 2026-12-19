@@ -54,12 +54,15 @@ function blockMeetsDeadline(block: Block, deadline: string): boolean {
 function blockGasPriceEvidence(receipt: TransactionReceipt, block: Block | null, transaction: Transaction):
   'matching' | 'inconsistent' | 'unavailable' {
   if (block === null) return 'unavailable';
-  if (transaction.type !== 2) return 'matching';
   const { baseFeePerGas } = block;
-  if (baseFeePerGas == null) return 'unavailable';
+  if (baseFeePerGas == null) return transaction.type === 2 ? 'unavailable' : 'matching';
+  if (typeof baseFeePerGas !== 'bigint' || baseFeePerGas < 0n) return 'inconsistent';
+  if (transaction.type !== 2) {
+    const { gasPrice } = transaction;
+    return gasPrice !== null && gasPrice >= baseFeePerGas ? 'matching' : 'inconsistent';
+  }
   const { maxFeePerGas, maxPriorityFeePerGas } = transaction;
-  if (typeof baseFeePerGas !== 'bigint' || baseFeePerGas < 0n || maxFeePerGas === null ||
-    maxPriorityFeePerGas === null || baseFeePerGas > maxFeePerGas) return 'inconsistent';
+  if (maxFeePerGas === null || maxPriorityFeePerGas === null || baseFeePerGas > maxFeePerGas) return 'inconsistent';
   const uncappedPrice = baseFeePerGas + maxPriorityFeePerGas;
   const expectedPrice = uncappedPrice < maxFeePerGas ? uncappedPrice : maxFeePerGas;
   return receipt.gasPrice === expectedPrice ? 'matching' : 'inconsistent';

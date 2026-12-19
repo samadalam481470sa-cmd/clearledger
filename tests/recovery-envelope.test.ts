@@ -25,6 +25,7 @@ const unavailable = new Error('Controlled queued RPC unavailable');
 let store: Store, service: PaymentService, firstId: string, secondId: string;
 let originalRaw: string, originalHash: string, sent: string[], receiptReads: string[];
 let preflights: number, populated: number, signed: number, publishReceipt: boolean, receipt: any;
+let baseFeePerGas: bigint | string | null | undefined;
 
 function request(type = 2, p = payment, signature = authorization) {
   return { type, chainId, nonce: 7, to: routerAddress, value: 0,
@@ -64,7 +65,8 @@ function makeService(configuredChainId = chainId) {
       throw new Error('Controlled send uncertainty');
     },
     getBlockNumber: async () => 17,
-    getBlock: async () => ({ number: 17, hash: blockHash, timestamp: 1_800_000_000, baseFeePerGas: 1n,
+    getBlock: async () => ({ number: 17, hash: blockHash, timestamp: 1_800_000_000,
+      ...(baseFeePerGas === undefined ? {} : { baseFeePerGas }),
       gasUsed: receipt ? 125_000n : 0n, gasLimit: 30_000_000n, transactions: receipt ? [receipt.hash] : [] })
   };
   const router = { interface: iface, connect() { return this; }, settle: {
@@ -79,7 +81,7 @@ function makeService(configuredChainId = chainId) {
 }
 beforeEach(async () => {
   store = new Store(); sent = []; receiptReads = []; preflights = 0; populated = 0; signed = 0;
-  publishReceipt = false; receipt = null;
+  publishReceipt = false; receipt = null; baseFeePerGas = 1n;
   originalRaw = await sign(); originalHash = keccak256(originalRaw);
   firstId = store.accept(payment, digest(payment, signingDomain), authorization).row.id;
   store.broadcast(firstId, originalRaw, originalHash);
@@ -155,6 +157,69 @@ for (const type of [0, 1]) {
     assert.equal(store.journal(firstId)?.tx_hash, keccak256(raw));
     assert.equal(store.journals().length, 1);
     assert.equal(store.events().filter(event => event.action === 'settled').length, 1);
+    assert.deepEqual(sent, []);
+  });
+}
+
+for (const [type, status] of [[0, 1], [1, 0]] as const) {
+  test('type-' + type + ' confirmation waits for a coherent reported base fee', async () => {
+    const raw = await sign({ type });
+    replaceEnvelope(raw);
+    receipt = coherentReceipt(status);
+    const signedGasPrice = Transaction.from(raw).gasPrice;
+    assert.equal(signedGasPrice, 2n);
+    assert.equal(receipt.gasPrice, signedGasPrice);
+
+    for (const contradictoryFee of [3n, -1n, '1']) {
+      baseFeePerGas = contradictoryFee;
+      await remainsReserved();
+    }
+
+    baseFeePerGas = signedGasPrice;
+    await assert.rejects(service.tick(), error => error === unavailable);
+    const action = status === 1 ? 'settled' : 'failed';
+    const resolved = store.get(firstId)!;
+    assert.equal(resolved.status, action);
+    assert.ok(resolved.raw_tx === raw && resolved.tx_hash === keccak256(raw));
+    assert.equal(store.journals().length, status);
+    if (status === 1) assert.equal(store.journal(firstId)?.tx_hash, resolved.tx_hash);
+    assert.equal(store.events().filter(event => event.action === action).length, 1);
+    assert.deepEqual(sent, []);
+    assert.equal(populated, 0);
+    assert.equal(signed, 0);
+  });
+
+  test('type-' + type + ' reconciliation flags a base fee above the signed price and retains its journal', async () => {
+    const raw = await sign({ type });
+    replaceEnvelope(raw);
+    receipt = coherentReceipt();
+    store.finalize(firstId, receipt.blockNumber, receipt.blockHash);
+    const original = store.get(firstId)!;
+    const originalJournal = store.journals();
+    const originalProjection = snapshot();
+    const signedGasPrice = Transaction.from(raw).gasPrice;
+    assert.equal(signedGasPrice, 2n);
+
+    for (const compatibleFee of [undefined, null, signedGasPrice]) {
+      baseFeePerGas = compatibleFee;
+      const result = await service.reconcile();
+      assert.equal(result.checked, 1);
+      assert.deepEqual(result.exceptions, []);
+      assert.equal(result.outstandingReviews, 0);
+      assert.deepEqual(snapshot(), originalProjection);
+    }
+
+    baseFeePerGas = 3n;
+    const result = await service.reconcile();
+    assert.equal(result.checked, 1);
+    assert.deepEqual(result.exceptions, [firstId]);
+    assert.equal(result.outstandingReviews, 1);
+    const reviewed = store.get(firstId)!;
+    assert.equal(reviewed.status, 'review');
+    assert.equal(reviewed.error, 'Recorded settlement no longer matches canonical receipt and journal');
+    assert.deepEqual(reviewed, { ...original, status: 'review', error: reviewed.error, updated_at: reviewed.updated_at });
+    assert.deepEqual(store.journals(), originalJournal);
+    assert.equal(store.events().filter(event => event.action === 'review').length, 1);
     assert.deepEqual(sent, []);
   });
 }
