@@ -232,6 +232,11 @@ export class Store {
         SELECT 1 FROM journals
         GROUP BY tx_hash COLLATE NOCASE
         HAVING COUNT(*) > 1
+      ) OR EXISTS (
+        SELECT 1 FROM journals j JOIN payments p ON p.id=j.payment_id
+        WHERE p.status='settled'
+        GROUP BY j.block_number
+        HAVING COUNT(DISTINCT j.block_hash COLLATE NOCASE) > 1
       )
       UNION ALL
       SELECT 'asset',j.token,j.amount,p.status,j.tx_hash,j.block_hash,j.debit_account,j.credit_account,p.payload,p.id

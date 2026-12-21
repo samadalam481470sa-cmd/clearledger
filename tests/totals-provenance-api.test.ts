@@ -46,12 +46,13 @@ afterEach(async () => {
   else failures.push(new Error('SQLite retained because totals handlers did not drain'));
   if (failures.length) throw new AggregateError(failures, 'Totals provenance HTTP cleanup failed');
 });
-function posted(n: number, status: 'settled' | 'review', asset: string, amount: string) {
+function posted(n: number, status: 'settled' | 'review', asset: string, amount: string,
+  inclusion = { height: n, hash: blockHash }) {
   const payment: Payment = { paymentId: '0x' + n.toString(16).padStart(64, '0'), payer: '0x' + '11'.repeat(20),
     payee: '0x' + '22'.repeat(20), token: asset, amount, nonce: String(n - 1), deadline: '2000000000' };
   const row = store.accept(payment, privateMarker + '_fingerprint', privateMarker + '_signature').row;
   store.broadcast(row.id, privateMarker + '_raw', '0x' + 'ab'.repeat(31) + n.toString(16).padStart(2, '0'));
-  store.finalize(row.id, n, blockHash);
+  store.finalize(row.id, inclusion.height, inclusion.hash);
   if (status === 'review') store.setStatus(row.id, 'review', 'Controlled posted review');
   return store.get(row.id)!;
 }
@@ -129,6 +130,43 @@ test('coherent case-preserving retained hashes remain readable with unrelated au
       .run('0x' + first.tx_hash!.slice(2).toUpperCase(), '0x' + first.block_hash!.slice(2).toUpperCase(), first.id);
   }
   assert.deepEqual(await read(), { status: 200, body: report }); assert.equal(rpcCalls, 0);
+});
+
+test('conflicting settled block hashes at one height clear totals until the older branch enters review', async t => {
+  const height = 17;
+  const first = posted(1, 'settled', token, '125000000', { height, hash: blockHash });
+  const second = posted(2, 'settled', otherToken, '7', { height, hash: '0x' + blockHash.slice(2).toUpperCase() });
+  const good = await read();
+  assert.deepEqual(good, { status: 200, body: { assets: [
+    { token, settledPayments: 1, settledBaseUnits: '125000000', reviewPayments: 0, reviewBaseUnits: '0' },
+    { token: otherToken, settledPayments: 1, settledBaseUnits: '7', reviewPayments: 0, reviewBaseUnits: '0' }
+  ] } });
+  let model = reduceTotals(emptyTotals(), { type: 'report', report: good.body });
+  assert.deepEqual(totalsCounts(model), { assets: 2, completed: 2, review: 0 });
+
+  const replacement = posted(3, 'settled', otherToken, '11', { height, hash: '0x' + 'a9'.repeat(32) });
+  const retainedJournals = store.journals();
+  assert.equal(retainedJournals.length, 3);
+  const conflicted = await read();
+  assert.deepEqual(conflicted, { status: 200, body: unavailable });
+  model = reduceTotals(model, { type: 'report', report: conflicted.body });
+  assert.deepEqual(totalsCounts(model), { assets: null, completed: null, review: null });
+  assert.equal(model.integrityError, unavailable.integrityError);
+
+  store.setStatus(first.id, 'review', 'Controlled older branch review');
+  store.setStatus(second.id, 'review', 'Controlled older branch review');
+  assert.deepEqual(store.get(replacement.id), replacement);
+  assert.deepEqual(store.journals(), retainedJournals);
+  const recovered = await read();
+  assert.deepEqual(recovered, { status: 200, body: { assets: [
+    { token, settledPayments: 0, settledBaseUnits: '0', reviewPayments: 1, reviewBaseUnits: '125000000' },
+    { token: otherToken, settledPayments: 1, settledBaseUnits: '11', reviewPayments: 1, reviewBaseUnits: '7' }
+  ] } });
+  model = reduceTotals(model, { type: 'report', report: recovered.body });
+  assert.deepEqual(totalsCounts(model), { assets: 2, completed: 1, review: 2 });
+  assert.equal(model.integrityError, '');
+  assert.equal(rpcCalls, 0);
+  t.diagnostic(JSON.stringify({ height, unavailableReads: 1, retainedJournals: 3, restoredAssets: 2, rpcCalls, readWrites: 0 }));
 });
 
 test('a different retained payment identity clears the HTTP and client totals report', async () => {
