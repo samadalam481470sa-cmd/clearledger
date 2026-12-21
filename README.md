@@ -102,15 +102,17 @@ Detailed regression results and earlier failures retain their original source re
 
 ## More than 100,000 source lines
 
-The [machine-readable count](docs/source-count.json) records **654,925 nonblank source lines**, including comments and tests.
+The [machine-readable count](docs/source-count.json) records **654,965 nonblank source lines**, including comments and tests.
 
 | Source area | Files | Nonblank lines |
 | --- | --- | --- |
-| ClearLedger application area | 176 | 32,013 |
+| ClearLedger application area | 176 | 32,053 |
 | Attributed Besu snapshot | 4,484 | 622,912 |
-| Combined | 4,660 | 654,925 |
+| Combined | 4,660 | 654,965 |
 
 Package installs, lockfiles, JSON, documentation, generated output and databases are excluded. Application-area counting includes the clearly attributed OpenZeppelin-derived signature-check adaptation. Application code is MIT-licensed. Besu and dependencies retain their own licenses, and the consensus implementation belongs to Besu. [Provenance and licenses](docs/PROVENANCE.md).
+
+The dashboard's exact per-asset totals now fail closed when live settled journal records at one block height disagree on block hash. Existing review records retain separate totals. This checks consistency among stored postings; it does not select a canonical chain branch or repair reorganized journals. [Verification and limits](STATUS.md#conflicting-settled-block-branches-in-asset-totals).
 
 The standalone Besu workflow checks the pinned vendored source tree and recorded source count before generating validator keys or starting Docker, including manual dispatch. The financial acceptance scenario remains seventeen checks. [Provenance preflight and limits](docs/NETWORK.md#source-provenance-preflight).
 
