@@ -8,8 +8,30 @@ export interface TotalsState {
   integrityError: typeof TOTALS_INTEGRITY_ERROR | '';
   transportError: string;
 }
-type TotalsEvent = { type: 'report'; report: TotalsReport } |
+type TotalsEvent = { type: 'report'; report: unknown } |
   { type: 'transport-error'; error: unknown } | { type: 'reset' };
+
+const assetAddress = /^0x[0-9a-f]{40}(?![\s\S])/;
+const baseUnits = /^(?:0|[1-9][0-9]{0,93})(?![\s\S])/;
+function isTotalsReport(value: unknown): value is TotalsReport {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const report = value as Record<string, unknown>;
+  if (report.assets === null) return report.integrityError === TOTALS_INTEGRITY_ERROR;
+  if (!Array.isArray(report.assets) || report.integrityError !== undefined) return false;
+  const seen = new Set<string>();
+  for (const asset of report.assets) {
+    if (!asset || typeof asset !== 'object' || Array.isArray(asset)) return false;
+    const row = asset as Record<string, unknown>;
+    if (typeof row.token !== 'string' || !assetAddress.test(row.token) ||
+      row.token === '0x0000000000000000000000000000000000000000' || seen.has(row.token) ||
+      !Number.isSafeInteger(row.settledPayments) || (row.settledPayments as number) < 0 ||
+      !Number.isSafeInteger(row.reviewPayments) || (row.reviewPayments as number) < 0 ||
+      typeof row.settledBaseUnits !== 'string' || !baseUnits.test(row.settledBaseUnits) ||
+      typeof row.reviewBaseUnits !== 'string' || !baseUnits.test(row.reviewBaseUnits)) return false;
+    seen.add(row.token);
+  }
+  return true;
+}
 
 export function emptyTotals(): TotalsState { return { assets: null, integrityError: '', transportError: '' }; }
 
@@ -18,6 +40,8 @@ export function reduceTotals(state: TotalsState, event: TotalsEvent): TotalsStat
   if (event.type === 'reset') return emptyTotals();
   if (event.type === 'transport-error') return { ...state,
     transportError: event.error instanceof Error ? event.error.message : 'Unable to load asset volumes' };
+  if (!isTotalsReport(event.report))
+    return { assets: null, integrityError: TOTALS_INTEGRITY_ERROR, transportError: '' };
   if (event.report.assets === null)
     return { assets: null, integrityError: TOTALS_INTEGRITY_ERROR, transportError: '' };
   return { assets: event.report.assets, integrityError: '', transportError: '' };

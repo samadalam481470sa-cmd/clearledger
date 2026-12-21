@@ -106,3 +106,20 @@ test('unavailable reports use the fixed integrity text rather than arbitrary dia
   assert.equal(state.integrityError, TOTALS_INTEGRITY_ERROR);
   assert.ok(!render(state).includes('private-journal-sentinel'));
 });
+
+test('malformed runtime totals responses fail closed instead of crashing the dashboard reducer', () => {
+  const good = reduceTotals(emptyTotals(), { type: 'report', report: { assets } });
+  const malformed: unknown[] = [null, {}, { assets: {} }, { assets: [null] },
+    { assets: [{ ...assets[0], settledPayments: '7' }] },
+    { assets: [{ ...assets[0], settledBaseUnits: 'not-an-integer' }] },
+    { assets: [assets[0], { ...assets[0], settledPayments: 8 }] }];
+  for (const report of malformed) {
+    const state = reduceTotals(good, { type: 'report', report });
+    assert.equal(state.assets, null);
+    assert.equal(state.integrityError, TOTALS_INTEGRITY_ERROR);
+    assert.deepEqual(totalsCounts(state), { assets: null, completed: null, review: null });
+    const html = render(state);
+    assert.ok(html.includes(TOTALS_INTEGRITY_ERROR));
+    assert.ok(!html.includes(huge));
+  }
+});
