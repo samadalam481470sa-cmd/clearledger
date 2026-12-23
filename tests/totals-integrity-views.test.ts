@@ -123,3 +123,17 @@ test('malformed runtime totals responses fail closed instead of crashing the das
     assert.ok(!html.includes(huge));
   }
 });
+
+test('aggregated per-asset payment counts cannot overflow the dashboard safe-integer range', () => {
+  const valid = reduceTotals(emptyTotals(), { type: 'report', report: { assets } });
+  const excessive = reduceTotals(valid, { type: 'report', report: { assets: [
+    { ...assets[0], settledPayments: Number.MAX_SAFE_INTEGER },
+    { ...assets[0], token: `0x${'2'.repeat(40)}`, settledPayments: 1 }
+  ] } });
+  assert.equal(excessive.assets, null);
+  assert.equal(excessive.integrityError, TOTALS_INTEGRITY_ERROR);
+  assert.deepEqual(totalsCounts(excessive), { assets: null, completed: null, review: null });
+  const html = render(excessive);
+  assert.ok(html.includes(TOTALS_INTEGRITY_ERROR));
+  assert.ok(!html.includes(String(Number.MAX_SAFE_INTEGER)));
+});

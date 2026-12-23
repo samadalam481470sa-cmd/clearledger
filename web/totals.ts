@@ -19,6 +19,9 @@ function isTotalsReport(value: unknown): value is TotalsReport {
   if (report.assets === null) return report.integrityError === TOTALS_INTEGRITY_ERROR;
   if (!Array.isArray(report.assets) || report.integrityError !== undefined) return false;
   const seen = new Set<string>();
+  const maximumSafeCount = BigInt(Number.MAX_SAFE_INTEGER);
+  let settledPayments = 0n;
+  let reviewPayments = 0n;
   for (const asset of report.assets) {
     if (!asset || typeof asset !== 'object' || Array.isArray(asset)) return false;
     const row = asset as Record<string, unknown>;
@@ -29,6 +32,9 @@ function isTotalsReport(value: unknown): value is TotalsReport {
       typeof row.settledBaseUnits !== 'string' || !baseUnits.test(row.settledBaseUnits) ||
       typeof row.reviewBaseUnits !== 'string' || !baseUnits.test(row.reviewBaseUnits)) return false;
     seen.add(row.token);
+    settledPayments += BigInt(row.settledPayments as number);
+    reviewPayments += BigInt(row.reviewPayments as number);
+    if (settledPayments > maximumSafeCount || reviewPayments > maximumSafeCount) return false;
   }
   return true;
 }

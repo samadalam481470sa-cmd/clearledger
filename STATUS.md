@@ -1,6 +1,6 @@
 # ClearLedger status
 
-Updated: December 19, 2026 (America/Chicago).
+Updated: December 23, 2026 (America/Chicago).
 
 ## Scope and constraints
 
@@ -1740,6 +1740,12 @@ Project writes are confined to the new `outputs/clearledger/` directory and task
 - A focused regression first reproduced a reducer crash from a top-level `null` report. The final targeted suite passed **9/9 tests**, zero failures/skips, in 751.184 ms. Cases include null/missing fields, object instead of array, null rows, wrong numeric/string types, noncanonical integer text and duplicate assets. Strict typecheck, the 38-module frontend build and source-count check passed locally.
 - Public source [`15d05c16811a8f37ece28fac5526f43bf10f8b26`](https://github.com/samadalam481470sa-cmd/clearledger/commit/15d05c16811a8f37ece28fac5526f43bf10f8b26) passed regular CI run [`50886906020`](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/50886906020): **1,747 tests passed** across shards (1,298 + 449), zero failures/skips; both shards passed pinned-toolchain verification, fresh npm install, strict typecheck, Solidity 0.8.30/Paris compilation, Vite build and source-count gate. The aggregate job passed. The report records 32,092 original application nonblank lines and 622,912 attributed Besu lines, 655,004 combined. Job steps and decoded logs were inspected.
 - This increment hardens the reducer and has server-rendered test coverage. It does not claim mounted real-browser interaction, a new network acceptance run, or protection against invalid data elsewhere in the application.
+
+## Dashboard aggregate payment-count overflow
+
+- The dashboard totals reducer now sums settled and review counts as `BigInt` during runtime validation and rejects a report if either cross-asset count exceeds `Number.MAX_SAFE_INTEGER`. Individual counts were already checked for safe nonnegative integers; this closes the aggregate rounding gap before `totalsCounts()` performs its ordinary number addition. Per-asset base-unit strings remain exact.
+- A new two-asset adversarial control sets one valid count to `Number.MAX_SAFE_INTEGER` and adds one payment in another unique asset. The reducer clears the entire cached report and renders the fixed integrity warning, without exposing a rounded aggregate. The focused totals-view suite passed **10/10 tests**, zero failures/skips, in 1,244.5522 ms. Strict typecheck and the 38-module Solidity/Vite build passed locally.
+- The updated source-count report records **32,111** original application nonblank lines, **622,912** attributed Besu lines and **655,023** combined. This is still a synthetic reducer/view test; it is not mounted-browser evidence or a claim that a database can practically reach this row count.
 
 ## Remaining verification limits
 
