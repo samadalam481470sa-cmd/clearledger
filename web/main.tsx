@@ -8,7 +8,7 @@ import { requestReconciliation } from './reconciliation.ts';
 import { emptyTotals, reduceTotals, totalsCounts, type TotalsReport } from './totals.ts';
 import {
   CursorPager, PAGE_SIZE, assetRegistry, formatAssetAmount, pagePath,
-  type CursorPage, type JournalRow, type Overview, type PagerState,
+  isOverviewReport, type CursorPage, type JournalRow, type Overview, type PagerState,
   type PaymentRow, type StatusFilter
 } from './dashboard.ts';
 import './style.css';
@@ -120,9 +120,11 @@ function App() {
     if (!key) return;
     const activeSession = session.current;
     const instance = startPolling({
-      load: signal => request<Overview>('overview', { signal }),
-      onValue: overview => {
+      load: signal => request<unknown>('overview', { signal }),
+      onValue: value => {
         if (session.current !== activeSession) return;
+        if (!isOverviewReport(value)) throw new Error('The server returned an invalid overview');
+        const overview = value;
         const context = chainContext(overview);
         if (currentNetwork.current !== context) {
           currentNetwork.current = context;

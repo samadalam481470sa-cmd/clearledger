@@ -26,6 +26,46 @@ export interface Overview {
   payments: PaymentRow[]; journals: JournalRow[];
   audit: { sequence: number; action: string; at: string; payment_id: string; detail: string }[];
 }
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isNonnegativeSafeInteger = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 0;
+const isNullableString = (value: unknown): value is string | null => value === null || typeof value === 'string';
+const hasStringFields = (value: unknown, fields: readonly string[]) =>
+  isRecord(value) && fields.every(field => typeof value[field] === 'string');
+
+/** Validate the overview fields used by dashboard rendering before storing an HTTP response. */
+export function isOverviewReport(value: unknown): value is Overview {
+  if (!isRecord(value) || typeof value.mode !== 'string' || value.mode.length === 0 ||
+    !isNonnegativeSafeInteger(value.chainId) || value.chainId === 0 ||
+    typeof value.router !== 'string' || !validAddress(value.router) ||
+    !isNonnegativeSafeInteger(value.confirmations) || value.confirmations === 0 ||
+    ['currency', 'payer', 'payee', 'token', 'consensus', 'perPaymentLimit', 'dailyLimit']
+      .some(field => value[field] !== undefined && typeof value[field] !== 'string') ||
+    (value.validators !== undefined && !isNonnegativeSafeInteger(value.validators)) ||
+    !Array.isArray(value.payments) || !Array.isArray(value.journals) || !Array.isArray(value.audit)) return false;
+  if (value.block !== null && (!isRecord(value.block) || !isNonnegativeSafeInteger(value.block.number) ||
+    typeof value.block.hash !== 'string' || !isNonnegativeSafeInteger(value.block.timestamp))) return false;
+  for (const row of value.payments) {
+    if (!isRecord(row) || typeof row.id !== 'string' ||
+      !['queued', 'broadcast', 'settled', 'failed', 'review'].includes(row.status as string) ||
+      !isNullableString(row.tx_hash) || typeof row.created_at !== 'string' ||
+      (row.block_number !== null && !isNonnegativeSafeInteger(row.block_number)) ||
+      !isNullableString(row.error) ||
+      (row.integrityError !== undefined && typeof row.integrityError !== 'string')) return false;
+    if (row.payment !== null && !hasStringFields(row.payment,
+      ['paymentId', 'payer', 'payee', 'token', 'amount', 'nonce', 'deadline'])) return false;
+  }
+  for (const row of value.journals) {
+    if (!isRecord(row) || ['payment_id', 'token', 'debit_account', 'credit_account', 'amount', 'tx_hash', 'block_hash']
+      .some(field => typeof row[field] !== 'string') || !isNonnegativeSafeInteger(row.block_number)) return false;
+  }
+  for (const event of value.audit) {
+    if (!isRecord(event) || !isNonnegativeSafeInteger(event.sequence) || typeof event.action !== 'string' ||
+      typeof event.at !== 'string' || typeof event.payment_id !== 'string' || typeof event.detail !== 'string') return false;
+  }
+  return true;
+}
 export interface AssetTotal {
   token: string; settledPayments: number; settledBaseUnits: string;
   reviewPayments: number; reviewBaseUnits: string;

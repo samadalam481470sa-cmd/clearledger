@@ -1,6 +1,6 @@
 # ClearLedger status
 
-Updated: December 23, 2026 (America/Chicago).
+Updated: December 24, 2026 (America/Chicago).
 
 ## Scope and constraints
 
@@ -1748,6 +1748,12 @@ Project writes are confined to the new `outputs/clearledger/` directory and task
 - The updated source-count report records **32,113** original application nonblank lines, **622,912** attributed Besu lines and **655,025** combined. This is still synthetic reducer/view coverage; it is not mounted-browser evidence or a claim that a database can practically reach this row count.
 - Public source [`281f7485630d148ebacfa7beaa5c6c9c01130804`](https://github.com/samadalam481470sa-cmd/clearledger/commit/281f7485630d148ebacfa7beaa5c6c9c01130804) passed regular Linux CI run [`51436702696`](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/51436702696): **1,748 tests passed** across shards (1,298 + 450), with zero failures, cancellations, skips or todos. Both shards also passed pinned toolchain verification, fresh npm install, strict typecheck, Solidity 0.8.30/Paris compilation, Vite build and source-count verification; the aggregate gate passed. The Besu acceptance workflow was not triggered by this dashboard-only change.
 - Test-only follow-up source [`4feb948bea0a66d91f90f76be76cb5f62c79f84e`](https://github.com/samadalam481470sa-cmd/clearledger/commit/4feb948bea0a66d91f90f76be76cb5f62c79f84e) passed CI run [`51625798275`](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/51625798275) with the same **1,748/1,748** pass split (1,298 + 450), zero failures/skips, and all build/type/count jobs plus aggregate gate successful. The revised assertion covers both settled and review aggregate overflow paths.
+
+## Malformed dashboard overview responses
+
+- The dashboard now validates each overview HTTP response as runtime-untrusted data before storing it. It checks the router/context fields and the block, payment, journal and audit structures used by rendering. Invalid responses throw a fixed diagnostic inside the poller callback, where existing error handling preserves the last valid overview and schedules a later retry.
+- A new adversarial control accepts a minimal RPC overview and a legitimate payment row whose authorization is unavailable, while rejecting non-object roots, invalid router values, malformed collections/rows, invalid payment fields, and malformed block values. The dashboard suite passed **25/25 tests**, zero failures/skips, in 999.9789 ms. Strict typecheck and the 38-module Solidity/Vite build passed locally.
+- The refreshed source-count report records **32,173** original application nonblank lines and **622,912** attributed Besu lines, **655,085** combined. This is pure response-validation and view-boundary testing; no mounted browser interaction or backend behavior change is claimed.
 
 ## Remaining verification limits
 

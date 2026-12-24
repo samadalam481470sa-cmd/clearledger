@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CursorPager, PAGE_SIZE, pagePath, formatAssetAmount,
-  type CursorPage, type PagerState } from '../web/dashboard.ts';
+  isOverviewReport, type CursorPage, type PagerState } from '../web/dashboard.ts';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -19,6 +19,26 @@ async function within<T>(pending: Promise<T>, label: string) {
 }
 const assetA = '0x' + 'ab'.repeat(20);
 const assetB = '0x' + 'cd'.repeat(20);
+const validOverview = { mode: 'rpc', chainId: 1, router: assetA, confirmations: 1,
+  block: null, payments: [], journals: [], audit: [] };
+
+test('overview responses validate every collection and value the dashboard dereferences', () => {
+  assert.equal(isOverviewReport(validOverview), true);
+  assert.equal(isOverviewReport({ ...validOverview, payments: [{ id: 'key', status: 'review',
+    tx_hash: null, created_at: '2026-01-01T00:00:00Z', block_number: null, error: null,
+    payment: null, integrityError: 'Stored authorization is invalid' }] }), true);
+  const malformed = [null, [], { ...validOverview, router: 42 }, { ...validOverview, payments: {} },
+    { ...validOverview, payments: [null] },
+    { ...validOverview, payments: [{ id: 'key', status: 'broadcast', tx_hash: null,
+      created_at: 'now', block_number: null, error: null, payment: { payer: 42 } }] },
+    { ...validOverview, journals: [null] },
+    { ...validOverview, journals: [{ payment_id: 'x', token: assetA, debit_account: assetA,
+      credit_account: assetB, amount: '1', tx_hash: 'h', block_number: '2', block_hash: 'h' }] },
+    { ...validOverview, audit: [null] },
+    { ...validOverview, audit: [{ sequence: 1, action: 42, at: 'now', payment_id: 'x', detail: 'ok' }] },
+    { ...validOverview, block: { number: 'latest', hash: 'h', timestamp: 1 } }];
+  for (const report of malformed) assert.equal(isOverviewReport(report), false);
+});
 
 test('page URLs bind payment status and safely encode opaque cursors', () => {
   assert.equal(PAGE_SIZE, 25);
