@@ -33,6 +33,26 @@ const isNonnegativeSafeInteger = (value: unknown): value is number =>
 const isNullableString = (value: unknown): value is string | null => value === null || typeof value === 'string';
 const hasStringFields = (value: unknown, fields: readonly string[]) =>
   isRecord(value) && fields.every(field => typeof value[field] === 'string');
+const paymentStatuses = new Set<PaymentStatus>(['queued', 'broadcast', 'settled', 'failed', 'review']);
+
+export function isPaymentRow(value: unknown): value is PaymentRow {
+  if (!isRecord(value) || typeof value.id !== 'string' || !paymentStatuses.has(value.status as PaymentStatus) ||
+    !isNullableString(value.tx_hash) || typeof value.created_at !== 'string' ||
+    (value.block_number !== null && !isNonnegativeSafeInteger(value.block_number)) ||
+    !isNullableString(value.error) ||
+    (value.integrityError !== undefined && typeof value.integrityError !== 'string')) return false;
+  return value.payment === null || hasStringFields(value.payment,
+    ['paymentId', 'payer', 'payee', 'token', 'amount', 'nonce', 'deadline']);
+}
+
+export function isJournalRow(value: unknown): value is JournalRow {
+  return isRecord(value) && ['payment_id', 'token', 'debit_account', 'credit_account', 'amount', 'tx_hash', 'block_hash']
+    .every(field => typeof value[field] === 'string') && isNonnegativeSafeInteger(value.block_number);
+}
+
+const isAuditEvent = (value: unknown): value is Overview['audit'][number] =>
+  isRecord(value) && isNonnegativeSafeInteger(value.sequence) && typeof value.action === 'string' &&
+  typeof value.at === 'string' && typeof value.payment_id === 'string' && typeof value.detail === 'string';
 
 /** Validate the overview fields used by dashboard rendering before storing an HTTP response. */
 export function isOverviewReport(value: unknown): value is Overview {
@@ -46,25 +66,7 @@ export function isOverviewReport(value: unknown): value is Overview {
     !Array.isArray(value.payments) || !Array.isArray(value.journals) || !Array.isArray(value.audit)) return false;
   if (value.block !== null && (!isRecord(value.block) || !isNonnegativeSafeInteger(value.block.number) ||
     typeof value.block.hash !== 'string' || !isNonnegativeSafeInteger(value.block.timestamp))) return false;
-  for (const row of value.payments) {
-    if (!isRecord(row) || typeof row.id !== 'string' ||
-      !['queued', 'broadcast', 'settled', 'failed', 'review'].includes(row.status as string) ||
-      !isNullableString(row.tx_hash) || typeof row.created_at !== 'string' ||
-      (row.block_number !== null && !isNonnegativeSafeInteger(row.block_number)) ||
-      !isNullableString(row.error) ||
-      (row.integrityError !== undefined && typeof row.integrityError !== 'string')) return false;
-    if (row.payment !== null && !hasStringFields(row.payment,
-      ['paymentId', 'payer', 'payee', 'token', 'amount', 'nonce', 'deadline'])) return false;
-  }
-  for (const row of value.journals) {
-    if (!isRecord(row) || ['payment_id', 'token', 'debit_account', 'credit_account', 'amount', 'tx_hash', 'block_hash']
-      .some(field => typeof row[field] !== 'string') || !isNonnegativeSafeInteger(row.block_number)) return false;
-  }
-  for (const event of value.audit) {
-    if (!isRecord(event) || !isNonnegativeSafeInteger(event.sequence) || typeof event.action !== 'string' ||
-      typeof event.at !== 'string' || typeof event.payment_id !== 'string' || typeof event.detail !== 'string') return false;
-  }
-  return true;
+  return value.payments.every(isPaymentRow) && value.journals.every(isJournalRow) && value.audit.every(isAuditEvent);
 }
 export interface AssetTotal {
   token: string; settledPayments: number; settledBaseUnits: string;
@@ -150,7 +152,8 @@ export class CursorPager<T> {
   private view: PagerState<T> = { items: [], nextCursor: null, page: 1, loading: false, error: '' };
   constructor(private readonly loader: (cursor: string | undefined, signal: AbortSignal) => Promise<CursorPage<T>>,
     private readonly onChange: (state: PagerState<T>) => void,
-    private readonly timeoutMs = 15_000) {
+    private readonly timeoutMs = 15_000,
+    private readonly isItem?: (value: unknown) => value is T) {
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647)
       throw new RangeError('Page timeout must be an integer from 1 to 2147483647 milliseconds');
   }
@@ -179,6 +182,7 @@ export class CursorPager<T> {
         controller.signal, this.timeoutMs, 'Page response timed out. Try loading this page again.');
       if (this.disposed || version !== this.version) return false;
       if (!Array.isArray(page.items) || page.items.length > PAGE_SIZE ||
+        (this.isItem && !page.items.every(this.isItem)) ||
         (page.nextCursor !== null && (typeof page.nextCursor !== 'string' || !page.nextCursor ||
           page.nextCursor.length > 512 || history.includes(page.nextCursor))))
         throw new Error('Server returned an invalid cursor page');

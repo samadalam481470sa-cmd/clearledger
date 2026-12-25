@@ -1756,6 +1756,13 @@ Project writes are confined to the new `outputs/clearledger/` directory and task
 - The refreshed source-count report records **32,173** original application nonblank lines and **622,912** attributed Besu lines, **655,085** combined. This is pure response-validation and view-boundary testing; no mounted browser interaction or backend behavior change is claimed.
 - Public source [`97e30132c4c8979aa920fb210dd1b257b1edcae6`](https://github.com/samadalam481470sa-cmd/clearledger/commit/97e30132c4c8979aa920fb210dd1b257b1edcae6) passed CI run [`51640213381`](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/51640213381): **1,749 tests passed** across shards (1,299 + 450), zero failures/skips/cancellations. Both shards also passed pinned toolchain checks, fresh install, strict typecheck, Solidity/Vite build and source count; the aggregate gate passed. This did not exercise a live Besu network.
 
+## Malformed paginated dashboard rows
+
+- Cursor-paged payment and journal responses now validate each row before publishing it to React state. A malformed row rejects the whole page and keeps the current rows/cursor intact, so retrying the same cursor cannot silently skip, duplicate, or crash on malformed data. The shared payment and journal row guards also cover the corresponding overview collections.
+- Added an adversarial pager control that loads a valid first page, rejects a malformed row on the next cursor, checks that the first page and cursor remain committed, then retries that exact cursor after the server response heals. The focused dashboard suite passed **26/26 tests**, zero failures/skips/cancellations. Strict typecheck, Solidity 0.8.30/Paris compilation, Vite build and source-count passed locally.
+- The refreshed source-count report records **32,193** original application nonblank lines and **622,912** attributed Besu lines, **655,105** combined. The added regression uses a synthetic loader; it is not mounted-browser or malicious-server integration evidence.
+- Public CI has not yet run for this source revision; record its outcome only after checking the exact commit's Actions run.
+
 ## Remaining verification limits
 
 - Browser appearance/interaction remains unverified because browser-origin access was denied. No alternate browser route was used. Publishing through the authorized GitHub connector did not verify the dashboard visually.

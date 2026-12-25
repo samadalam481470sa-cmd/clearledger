@@ -469,6 +469,26 @@ test('malformed or cyclic server pages keep the current view and remain retryabl
   }
 });
 
+test('malformed payment-page rows retain the previous page and retry the same cursor', async () => {
+  let healed = false;
+  const pager = new CursorPager<number>(async cursor => !cursor
+    ? { items: [1], nextCursor: 'cursor-2' }
+    : healed ? { items: [2], nextCursor: null } : { items: [null] as unknown as number[], nextCursor: null },
+  () => {}, 15_000, (value): value is number => Number.isSafeInteger(value));
+  try {
+    assert.equal(await pager.refresh(), true);
+    assert.equal(await pager.next(), false);
+    assert.equal(pager.state.page, 1);
+    assert.deepEqual(pager.state.items, [1]);
+    assert.equal(pager.state.nextCursor, 'cursor-2');
+    assert.match(pager.state.error, /invalid cursor page/i);
+    healed = true;
+    assert.equal(await pager.next(), true);
+    assert.deepEqual(pager.state.items, [2]);
+    assert.equal(pager.state.nextCursor, null);
+  } finally { pager.dispose(); }
+});
+
 test('unknown and RPC assets retain exact base-unit strings without invented decimals', () => {
   const huge = (2n ** 256n - 1n).toString();
   for (const overview of [undefined, { mode: 'rpc', token: assetA }, { mode: 'demo', token: assetB }]) {

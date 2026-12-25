@@ -123,3 +123,8 @@ No paid infrastructure, real financial accounts, customer data, production keys,
 Shutdown ordering, crash/restart, rollback recovery and bounded quorum results establish their documented scenarios. Force-kill graceful handling, arbitrary hardware or filesystem failure, production operation and independent failure domains remain open boundaries. [Architecture](docs/ARCHITECTURE.md) · [Security](docs/SECURITY.md).
 
 Source `97e3013` validates the overview response before the dashboard stores and renders it. The new validator test and existing dashboard controls passed locally; regular Linux CI passed all 1,749 tests (1,299 + 450), both build shards and the aggregate gate. Invalid overview data keeps the last valid view and produces a retryable refresh error. This does not claim mounted-browser coverage. [CI run](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/51640213381) · [Evidence and limits](STATUS.md#malformed-dashboard-overview-responses).
+
+
+## Dashboard page-item validation follow-up
+
+Cursor pagination validates each payment or journal row before committing a server page into dashboard state. Malformed rows leave the current page and cursor available for retry. The local focused dashboard suite, typecheck, build and source count passed. Exact public CI evidence is pending for this source revision; browser rendering and live malicious-response integration remain unverified. [Evidence and limitations](STATUS.md#malformed-paginated-dashboard-rows).

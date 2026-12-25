@@ -25,7 +25,7 @@ interface RequestOptions { method?: string; body?: unknown; signal?: AbortSignal
 /** Each instance belongs to exactly one auth/network/filter context. */
 function useHistory<T>(collection: 'payments' | 'journals', key: string, network: string,
   filter: StatusFilter, revision: number,
-  request: <R>(path: string, options?: RequestOptions) => Promise<R>) {
+  request: <R>(path: string, options?: RequestOptions) => Promise<R>, isItem: (value: unknown) => value is T) {
   const [state, setState] = useState<PagerState<T>>(emptyPage);
   const [loadedContext, setLoadedContext] = useState('');
   const pager = useRef<CursorPager<T> | null>(null);
@@ -36,7 +36,7 @@ function useHistory<T>(collection: 'payments' | 'journals', key: string, network
     let timer: ReturnType<typeof setTimeout> | undefined;
     const instance = new CursorPager<T>(
       (cursor, signal) => request<CursorPage<T>>(pagePath(collection, cursor, filter), { signal }),
-      value => { if (active) setState(value); }
+      value => { if (active) setState(value); }, 15_000, isItem
     );
     pager.current = instance;
     setLoadedContext(context);
@@ -187,8 +187,8 @@ function App() {
     };
   }, [key, request, revision, network]);
 
-  const payments = useHistory<PaymentRow>('payments', key, network, filter, paymentRevision, request);
-  const journals = useHistory<JournalRow>('journals', key, network, 'all', journalRevision, request);
+  const payments = useHistory<PaymentRow>('payments', key, network, filter, paymentRevision, request, isPaymentRow);
+  const journals = useHistory<JournalRow>('journals', key, network, 'all', journalRevision, request, isJournalRow);
 
   useEffect(() => () => {
     session.current++;
