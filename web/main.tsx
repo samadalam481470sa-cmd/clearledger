@@ -8,7 +8,7 @@ import { requestReconciliation } from './reconciliation.ts';
 import { emptyTotals, reduceTotals, totalsCounts, type TotalsReport } from './totals.ts';
 import {
   CursorPager, PAGE_SIZE, assetRegistry, formatAssetAmount, pagePath,
-  isOverviewReport, type CursorPage, type JournalRow, type Overview, type PagerState,
+  isJournalRow, isOverviewReport, isPaymentRow, type CursorPage, type JournalRow, type Overview, type PagerState,
   type PaymentRow, type StatusFilter
 } from './dashboard.ts';
 import './style.css';
