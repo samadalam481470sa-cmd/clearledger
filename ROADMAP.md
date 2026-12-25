@@ -127,4 +127,4 @@ Source `97e3013` validates the overview response before the dashboard stores and
 
 ## Dashboard page-item validation follow-up
 
-Cursor pagination validates each payment or journal row before committing a server page into dashboard state. Malformed rows leave the current page and cursor available for retry. The local focused dashboard suite, typecheck, build and source count passed. Exact public CI evidence is pending for this source revision; browser rendering and live malicious-response integration remain unverified. [Evidence and limitations](STATUS.md#malformed-paginated-dashboard-rows).
+Cursor pagination validates each payment or journal row before committing a server page into dashboard state. Malformed rows leave the current page and cursor available for retry. The local focused dashboard suite, typecheck and build passed. Public CI exposed and resolved an omitted import and then a two-line stale source-count report; corrected CI is pending; browser rendering and live malicious-response integration remain unverified. [Evidence and limitations](STATUS.md#malformed-paginated-dashboard-rows).
