@@ -133,3 +133,8 @@ Cursor pagination validates each payment or journal row before committing a serv
 ## Authorization payload validation in dashboard rows
 
 Shared payment-row response validation now enforces canonical uint256 and address/payment-ID syntax before the dashboard formats authorization fields. Locally, 27 dashboard tests, strict typecheck, build and source-count pass; exact public CI for this change is pending. This remains a data-shape guard rather than signature/chain verification or mounted-browser evidence. [Evidence and limits](STATUS.md#dashboard-authorization-validation-before-amount-formatting).
+
+
+## Payment authorization parsing guard
+
+Dashboard row validation now validates payment ID, address and decimal uint256 content before formatting data. Local regression cases cover trailing junk, leading zeroes, exponent notation, negative and overflowing values. Exact CI for the latest follow-up remains pending. The guard does not verify cryptographic authorization or chain inclusion. [Evidence and limits](STATUS.md#dashboard-authorization-validation-before-amount-formatting).

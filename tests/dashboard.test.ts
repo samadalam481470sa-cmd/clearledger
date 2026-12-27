@@ -30,12 +30,14 @@ test('payment rows validate the complete authorization before amount formatting'
   assert.equal(isPaymentRow(valid), true);
   const malformed = [
     { ...valid, payment: { ...valid.payment, amount: '1e6' } },
+    { ...valid, payment: { ...valid.payment, amount: '1x' } },
     { ...valid, payment: { ...valid.payment, amount: '01' } },
     { ...valid, payment: { ...valid.payment, amount: (2n ** 256n).toString() } },
     { ...valid, payment: { ...valid.payment, nonce: '-1' } },
     { ...valid, payment: { ...valid.payment, deadline: '9'.repeat(79) } },
     { ...valid, payment: { ...valid.payment, payee: 'not-an-address' } },
     { ...valid, payment: { ...valid.payment, paymentId: '0x' + '22'.repeat(31) } },
+    { ...valid, payment: { ...valid.payment, paymentId: paymentId + 'x' } },
     { ...valid, id: payer + ':' + '0x' + '33'.repeat(32) }
   ];
   for (const row of malformed) assert.equal(isPaymentRow(row), false);

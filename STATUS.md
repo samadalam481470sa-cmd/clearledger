@@ -1767,8 +1767,8 @@ Project writes are confined to the new `outputs/clearledger/` directory and task
 
 - The shared payment-row guard now validates the authorization fields the dashboard will format: 32-byte payment ID, valid payer/payee/token addresses, canonical decimal uint256 amount/nonce/deadline, and coherence between the stored payer/payment-ID key and payload. Rows with unavailable authorization remain renderable; malformed authorization data is rejected before `formatAssetAmount` can parse a broken or unbounded integer. This is response-shape validation, not signature or chain-truth verification.
 - Added a control that accepts a complete maximum-uint256 payment row and rejects exponent/noncanonical/negative/out-of-range integers, malformed address/payment-ID values and an incoherent row key. It also asserts that malformed overview rows are rejected. The focused dashboard suite passed **27/27 tests**, zero failures/skips/cancellations. Strict typecheck, Solidity 0.8.30/Paris compilation, Vite build and refreshed source-count passed locally.
-- The refreshed count reports **32,219** original application nonblank lines and **622,912** attributed Besu lines, **655,131** combined. These synthetic invalid-payload checks do not authenticate submitted payment signatures, prove chain inclusion, or replace mounted-browser testing.
-- Public CI for this exact source commit is pending.
+- The refreshed count reports **32,234** original application nonblank lines and **622,912** attributed Besu lines, **655,146** combined. These synthetic invalid-payload checks do not authenticate submitted payment signatures, prove chain inclusion, or replace mounted-browser testing.
+- The first public CI run `52087137125` is exercising the preceding predicate version. A follow-up replaces regex end assertions with explicit bounded digit/hex scanning and adds trailing-junk regression cases; exact CI for that follow-up is pending.
 
 ## Remaining verification limits
 

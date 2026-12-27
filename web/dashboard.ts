@@ -32,12 +32,26 @@ const isNonnegativeSafeInteger = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 0;
 const isNullableString = (value: unknown): value is string | null => value === null || typeof value === 'string';
 const paymentStatuses = new Set<PaymentStatus>(['queued', 'broadcast', 'settled', 'failed', 'review']);
-const paymentIdPattern = /^0x[0-9a-fA-F]{64}(?![\\s\\S])/;
-const uint256Pattern = /^(0|[1-9][0-9]{0,77})(?![\\s\\S])/;
 const maxUint256 = 1n << 256n;
 
-const isUint256 = (value: unknown): value is string => typeof value === 'string' && uint256Pattern.test(value) &&
-  BigInt(value) < maxUint256;
+const isPaymentId = (value: unknown): value is string => {
+  if (typeof value !== 'string' || value.length !== 66 || !value.startsWith('0x')) return false;
+  for (let i = 2; i < value.length; i++) {
+    const char = value.charCodeAt(i);
+    if (!((char >= 48 && char <= 57) || (char >= 65 && char <= 70) || (char >= 97 && char <= 102))) return false;
+  }
+  return true;
+};
+
+const isUint256 = (value: unknown): value is string => {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 78 ||
+    (value.length > 1 && value.startsWith('0'))) return false;
+  for (let i = 0; i < value.length; i++) {
+    const char = value.charCodeAt(i);
+    if (char < 48 || char > 57) return false;
+  }
+  return BigInt(value) < maxUint256;
+};
 
 export function isPaymentRow(value: unknown): value is PaymentRow {
   if (!isRecord(value) || typeof value.id !== 'string' || !paymentStatuses.has(value.status as PaymentStatus) ||
@@ -47,7 +61,7 @@ export function isPaymentRow(value: unknown): value is PaymentRow {
     (value.integrityError !== undefined && typeof value.integrityError !== 'string')) return false;
   if (value.payment === null) return true;
   const payment = value.payment;
-  if (!isRecord(payment) || typeof payment.paymentId !== 'string' || !paymentIdPattern.test(payment.paymentId) ||
+  if (!isRecord(payment) || !isPaymentId(payment.paymentId) ||
     !validAddress(payment.payer) || !validAddress(payment.payee) || !validAddress(payment.token) ||
     !isUint256(payment.amount) || !isUint256(payment.nonce) || !isUint256(payment.deadline)) return false;
   return value.id === payment.payer.toLowerCase() + ':' + payment.paymentId.toLowerCase();
