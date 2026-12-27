@@ -128,3 +128,8 @@ Source `97e3013` validates the overview response before the dashboard stores and
 ## Dashboard page-item validation follow-up
 
 Cursor pagination validates each payment or journal row before committing a server page into dashboard state. Malformed rows leave the current page and cursor available for retry. The local focused dashboard suite, typecheck and build passed. Public CI exposed and resolved an omitted import and then a two-line stale source-count report; the corrected public CI run passed 1,750 tests (1,300 + 450), strict typecheck, build, source-count and aggregate gates; browser rendering and live malicious-response integration remain unverified. [Evidence and limitations](STATUS.md#malformed-paginated-dashboard-rows).
+
+
+## Authorization payload validation in dashboard rows
+
+Shared payment-row response validation now enforces canonical uint256 and address/payment-ID syntax before the dashboard formats authorization fields. Locally, 27 dashboard tests, strict typecheck, build and source-count pass; exact public CI for this change is pending. This remains a data-shape guard rather than signature/chain verification or mounted-browser evidence. [Evidence and limits](STATUS.md#dashboard-authorization-validation-before-amount-formatting).

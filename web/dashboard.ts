@@ -31,9 +31,13 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isNonnegativeSafeInteger = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 0;
 const isNullableString = (value: unknown): value is string | null => value === null || typeof value === 'string';
-const hasStringFields = (value: unknown, fields: readonly string[]) =>
-  isRecord(value) && fields.every(field => typeof value[field] === 'string');
 const paymentStatuses = new Set<PaymentStatus>(['queued', 'broadcast', 'settled', 'failed', 'review']);
+const paymentIdPattern = /^0x[0-9a-fA-F]{64}(?![\\s\\S])/;
+const uint256Pattern = /^(0|[1-9][0-9]{0,77})(?![\\s\\S])/;
+const maxUint256 = 1n << 256n;
+
+const isUint256 = (value: unknown): value is string => typeof value === 'string' && uint256Pattern.test(value) &&
+  BigInt(value) < maxUint256;
 
 export function isPaymentRow(value: unknown): value is PaymentRow {
   if (!isRecord(value) || typeof value.id !== 'string' || !paymentStatuses.has(value.status as PaymentStatus) ||
@@ -41,8 +45,12 @@ export function isPaymentRow(value: unknown): value is PaymentRow {
     (value.block_number !== null && !isNonnegativeSafeInteger(value.block_number)) ||
     !isNullableString(value.error) ||
     (value.integrityError !== undefined && typeof value.integrityError !== 'string')) return false;
-  return value.payment === null || hasStringFields(value.payment,
-    ['paymentId', 'payer', 'payee', 'token', 'amount', 'nonce', 'deadline']);
+  if (value.payment === null) return true;
+  const payment = value.payment;
+  if (!isRecord(payment) || typeof payment.paymentId !== 'string' || !paymentIdPattern.test(payment.paymentId) ||
+    !validAddress(payment.payer) || !validAddress(payment.payee) || !validAddress(payment.token) ||
+    !isUint256(payment.amount) || !isUint256(payment.nonce) || !isUint256(payment.deadline)) return false;
+  return value.id === payment.payer.toLowerCase() + ':' + payment.paymentId.toLowerCase();
 }
 
 export function isJournalRow(value: unknown): value is JournalRow {

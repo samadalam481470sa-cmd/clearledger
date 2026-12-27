@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CursorPager, PAGE_SIZE, pagePath, formatAssetAmount,
-  isOverviewReport, type CursorPage, type PagerState } from '../web/dashboard.ts';
+  isOverviewReport, isPaymentRow, type CursorPage, type PagerState } from '../web/dashboard.ts';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -21,6 +21,26 @@ const assetA = '0x' + 'ab'.repeat(20);
 const assetB = '0x' + 'cd'.repeat(20);
 const validOverview = { mode: 'rpc', chainId: 1, router: assetA, confirmations: 1,
   block: null, payments: [], journals: [], audit: [] };
+
+test('payment rows validate the complete authorization before amount formatting', () => {
+  const payer = '0x' + '11'.repeat(20), paymentId = '0x' + '22'.repeat(32);
+  const valid = { id: payer + ':' + paymentId, status: 'settled', tx_hash: null, created_at: 'now',
+    block_number: null, error: null, payment: { paymentId, payer, payee: assetA, token: assetB,
+      amount: (2n ** 256n - 1n).toString(), nonce: '0', deadline: '1' } };
+  assert.equal(isPaymentRow(valid), true);
+  const malformed = [
+    { ...valid, payment: { ...valid.payment, amount: '1e6' } },
+    { ...valid, payment: { ...valid.payment, amount: '01' } },
+    { ...valid, payment: { ...valid.payment, amount: (2n ** 256n).toString() } },
+    { ...valid, payment: { ...valid.payment, nonce: '-1' } },
+    { ...valid, payment: { ...valid.payment, deadline: '9'.repeat(79) } },
+    { ...valid, payment: { ...valid.payment, payee: 'not-an-address' } },
+    { ...valid, payment: { ...valid.payment, paymentId: '0x' + '22'.repeat(31) } },
+    { ...valid, id: payer + ':' + '0x' + '33'.repeat(32) }
+  ];
+  for (const row of malformed) assert.equal(isPaymentRow(row), false);
+  assert.equal(isOverviewReport({ ...validOverview, payments: [malformed[0]] }), false);
+});
 
 test('overview responses validate every collection and value the dashboard dereferences', () => {
   assert.equal(isOverviewReport(validOverview), true);
