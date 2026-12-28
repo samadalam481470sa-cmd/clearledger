@@ -148,3 +148,7 @@ Journal pagination validates identifier widths, account addresses, bounded canon
 ## Bounded amount formatting
 
 The shared display formatter bounds and validates decimal base-unit strings before `BigInt` conversion. It accepts 256 digits to preserve the 255-decimal metadata case; payment/journal rows and aggregate totals have their own narrower bounds. Focused tests pass locally, and public CI run `52248216575` passed 1,753 tests, builds, typechecks, exact source-count gates and aggregate verification. This does not bound network response bodies. [Evidence and limits](STATUS.md#bounded-dashboard-base-unit-formatting).
+
+## Dashboard block-hash validation
+
+The runtime overview guard requires a present block hash to be a 32-byte hexadecimal value. A focused malformed-hash regression and strict typecheck passed locally; source-count metadata is refreshed. Regular public CI for the source and exact-count follow-up remains in progress. This validates shape only, not canonical-chain evidence or mounted-browser behavior. [Source](https://github.com/samadalam481470sa-cmd/clearledger/commit/b8a67db036b30b817e7692e8e8c21cf1edacd630) · [Evidence and limits](STATUS.md#dashboard-overview-block-hash-validation).
