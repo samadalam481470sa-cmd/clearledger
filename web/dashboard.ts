@@ -98,7 +98,7 @@ export function isOverviewReport(value: unknown): value is Overview {
     (value.validators !== undefined && !isNonnegativeSafeInteger(value.validators)) ||
     !Array.isArray(value.payments) || !Array.isArray(value.journals) || !Array.isArray(value.audit)) return false;
   if (value.block !== null && (!isRecord(value.block) || !isNonnegativeSafeInteger(value.block.number) ||
-    typeof value.block.hash !== 'string' || !isNonnegativeSafeInteger(value.block.timestamp))) return false;
+    !isHash32(value.block.hash) || !isNonnegativeSafeInteger(value.block.timestamp))) return false;
   return value.payments.every(isPaymentRow) && value.journals.every(isJournalRow) && value.audit.every(isAuditEvent);
 }
 export interface AssetTotal {

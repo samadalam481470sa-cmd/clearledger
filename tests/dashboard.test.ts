@@ -73,7 +73,8 @@ test('overview responses validate every collection and value the dashboard deref
       credit_account: assetB, amount: '1', tx_hash: 'h', block_number: '2', block_hash: 'h' }] },
     { ...validOverview, audit: [null] },
     { ...validOverview, audit: [{ sequence: 1, action: 42, at: 'now', payment_id: 'x', detail: 'ok' }] },
-    { ...validOverview, block: { number: 'latest', hash: 'h', timestamp: 1 } }];
+    { ...validOverview, block: { number: 'latest', hash: 'h', timestamp: 1 } },
+    { ...validOverview, block: { number: 1, hash: '0x' + 'gg'.repeat(32), timestamp: 1 } }];
   for (const report of malformed) assert.equal(isOverviewReport(report), false);
 });
 
