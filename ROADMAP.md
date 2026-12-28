@@ -160,3 +160,7 @@ A payment row's non-null transaction hash must be exactly 32-byte hexadecimal te
 ## Dashboard payment-row lifecycle checks
 
 The dashboard rejects queued rows with transaction/block evidence, broadcast rows missing a valid transaction hash or incorrectly carrying a block number, and settled rows lacking transaction or block evidence. The focused dashboard test file, strict typecheck and public CI (1,753 tests; both build, source-count and aggregate gates) passed. This is response consistency checking, not canonical-chain proof. [Source](https://github.com/samadalam481470sa-cmd/clearledger/commit/f7875192602cf25b9ea238bd9092a74826871672) · [CI](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/52280780864) · [Evidence and limits](STATUS.md#dashboard-payment-row-state-consistency).
+
+## Dashboard failed and review row evidence
+
+The dashboard additionally rejects failed payments carrying a block number and review rows lacking a transaction hash; settled rows are accepted with the required transaction/block evidence. The focused dashboard file (29/29) and strict typecheck pass locally. Public CI remains queued. This is response consistency validation, not chain-receipt or canonicality proof. [Source](https://github.com/samadalam481470sa-cmd/clearledger/commit/9efdb996dee85d6072ef4f657332ba7c1cd7b1a9) · [CI](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/52290221124) · [Evidence and limits](STATUS.md#dashboard-failedreview-row-evidence).

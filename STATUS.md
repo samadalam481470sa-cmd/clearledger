@@ -1801,6 +1801,11 @@ Project writes are confined to the new `outputs/clearledger/` directory and task
 - Payment rows now enforce basic lifecycle evidence before rendering: queued rows have no transaction/block evidence, broadcast rows require a valid transaction hash and no block number, and settled rows require both a valid transaction hash and a block number. Failed and review rows can retain evidence according to their store transitions.
 - The complete dashboard test file passed **29/29**, zero failures/skips/cancellations; strict typecheck passed locally. Public CI for source [f7875192602cf25b9ea238bd9092a74826871672](https://github.com/samadalam481470sa-cmd/clearledger/commit/f7875192602cf25b9ea238bd9092a74826871672) passed run [52280780864](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/52280780864): **1,753/1,753 tests** (1,303 + 450), both toolchain/npm/typecheck/build/source-count shards and aggregate gate. Verified count: **32,273 original + 622,912 attributed Besu = 655,185**.
 - These checks validate local response-state consistency, not settlement canonicality, full chain completeness or mounted-browser behavior.
+## Dashboard failed/review row evidence
+
+- Payment-row validation now also rejects failed rows with block numbers and review rows without a transaction hash, consistent with the store transitions that can produce those statuses. A regression asserts both invalid shapes and accepts a settled row with a transaction hash and block number.
+- The full dashboard test file passed **29/29 tests**, zero failures/skips/cancellations; strict typecheck passed locally. Source count is **32,278 original + 622,912 attributed Besu = 655,190**. Public CI run [52290221124](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/52290221124) is queued; no public result is claimed.
+- This checks persisted-row consistency before rendering; it does not independently prove transaction receipts or canonical settlement.
 ## Remaining verification limits
 
 - Browser appearance/interaction remains unverified because browser-origin access was denied. No alternate browser route was used. Publishing through the authorized GitHub connector did not verify the dashboard visually.
