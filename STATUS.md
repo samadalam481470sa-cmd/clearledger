@@ -1806,6 +1806,11 @@ Project writes are confined to the new `outputs/clearledger/` directory and task
 - Payment-row validation now also rejects failed rows with block numbers and review rows without a transaction hash, consistent with the store transitions that can produce those statuses. A regression asserts both invalid shapes and accepts a settled row with a transaction hash and block number.
 - The full dashboard test file passed **29/29 tests**, zero failures/skips/cancellations; strict typecheck passed locally. Public CI run [52290221124](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/52290221124) passed **1,753/1,753 tests** (1,303 + 450), both pinned toolchain/npm/typecheck/build/source-count shards, and aggregate verification. Both shards reported exactly **32,278 original + 622,912 attributed Besu = 655,190**.
 - This checks persisted-row consistency before rendering; it does not independently prove transaction receipts or canonical settlement.
+## Dashboard row identifier validation
+
+- Payment rows now require the persisted key format (lowercase payer address, colon, lowercase bytes32 payment ID) even when the authorization payload is unavailable. This closes the prior integrity-error-row bypass where any string ID was accepted.
+- The full dashboard test file passed **29/29 tests**, zero failures/skips/cancellations; strict typecheck passed locally. The source-count report is **32,283 original + 622,912 attributed Besu = 655,195**. Public CI [52299951459](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/52299951459) is queued.
+- This validates dashboard row identifiers only; it does not verify signatures or prove chain inclusion.
 ## Remaining verification limits
 
 - Browser appearance/interaction remains unverified because browser-origin access was denied. No alternate browser route was used. Publishing through the authorized GitHub connector did not verify the dashboard visually.
