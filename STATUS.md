@@ -1774,7 +1774,8 @@ Project writes are confined to the new `outputs/clearledger/` directory and task
 
 - Journal pages now validate payment ID, token/debit/credit addresses, canonical bounded uint256 amounts, transaction/block hash widths and nonnegative safe block numbers before rows reach the dashboard renderer. This prevents malformed amounts from reaching `BigInt` formatting and rejects incomplete or malformed chain-location identifiers. It does not independently prove that these hashes or postings are canonical.
 - A new dashboard regression accepts a maximum uint256 journal entry and rejects exponent/leading-zero/overflow amounts, malformed token/payment/hash fields and a negative block number. It also verifies malformed overview journal entries are rejected. The focused suite passed **28/28 tests**, zero failures/skips/cancellations. Strict typecheck, Solidity 0.8.30/Paris compilation, Vite build and refreshed source-count passed locally.
-- The synthetic validation case does not exercise a tampered live database or independently prove chain completeness/reorganization handling. Exact public CI for the updated row guards is pending.
+- The synthetic validation case does not exercise a tampered live database or independently prove chain completeness/reorganization handling.
+- Reviewed source [`77a048cbdb4c00ab710a410114abc5f3a7bf1e0e`](https://github.com/samadalam481470sa-cmd/clearledger/commit/77a048cbdb4c00ab710a410114abc5f3a7bf1e0e) passed public CI [`52235827566`](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/52235827566): **1,752/1,752 tests** across shards (1,302 + 450), zero failures/skips, both pinned-toolchain checks, fresh npm installs, strict typechecks, Solidity 0.8.30/Paris and Vite builds, exact source-count checks at **32,247 original + 622,912 Besu = 655,159**, and the aggregate verify gate. Job steps and decoded shard logs were inspected.
 
 ## Remaining verification limits
 

@@ -142,4 +142,4 @@ Dashboard row validation now validates payment ID, address and decimal uint256 c
 
 ## Journal page integrity checks
 
-Journal pagination validates identifier widths, account addresses, bounded canonical amount strings and safe block numbers before UI formatting. The focused suite, typecheck, build and source count pass locally; exact public CI is pending. This does not validate chain canonicality or tamper-proof storage. [Evidence and limits](STATUS.md#journal-response-validation-before-amount-formatting).
+Journal pagination validates identifier widths, account addresses, bounded canonical amount strings and safe block numbers before UI formatting. The focused suite, typecheck, build and source count pass locally; public CI passed 1,752 tests (1,302 + 450), both typechecks/builds/source-count gates and the aggregate verify job. This does not validate chain canonicality or tamper-proof storage. [Evidence and limits](STATUS.md#journal-response-validation-before-amount-formatting).
