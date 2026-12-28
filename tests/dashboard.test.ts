@@ -29,6 +29,7 @@ test('payment rows validate the complete authorization before amount formatting'
     block_number: null, error: null, payment: { paymentId, payer, payee: assetA, token: assetB,
       amount: (2n ** 256n - 1n).toString(), nonce: '0', deadline: '1' } };
   assert.equal(isPaymentRow(valid), true);
+  assert.equal(isPaymentRow({ ...valid, status: 'settled', block_number: 0 }), true);
   const malformed = [
     { ...valid, payment: { ...valid.payment, amount: '1e6' } },
     { ...valid, payment: { ...valid.payment, amount: '1x' } },
@@ -43,6 +44,8 @@ test('payment rows validate the complete authorization before amount formatting'
     { ...valid, status: 'queued' },
     { ...valid, status: 'broadcast', tx_hash: null },
     { ...valid, status: 'settled', block_number: null },
+    { ...valid, status: 'failed', block_number: 1 },
+    { ...valid, status: 'review', tx_hash: null },
     { ...valid, status: 'queued', tx_hash: null, block_number: 1 },
     { ...valid, id: payer + ':' + '0x' + '33'.repeat(32) }
   ];
@@ -68,7 +71,7 @@ test('journal rows validate bounded amounts and block/transaction identifiers be
 test('overview responses validate every collection and value the dashboard dereferences', () => {
   assert.equal(isOverviewReport(validOverview), true);
   assert.equal(isOverviewReport({ ...validOverview, payments: [{ id: 'key', status: 'review',
-    tx_hash: null, created_at: '2026-01-01T00:00:00Z', block_number: null, error: null,
+    tx_hash: '0x' + '44'.repeat(32), created_at: '2026-01-01T00:00:00Z', block_number: null, error: null,
     payment: null, integrityError: 'Stored authorization is invalid' }] }), true);
   const malformed = [null, [], { ...validOverview, router: 42 }, { ...validOverview, payments: {} },
     { ...validOverview, payments: [null] },

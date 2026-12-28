@@ -72,7 +72,9 @@ export function isPaymentRow(value: unknown): value is PaymentRow {
   const status = value.status as PaymentStatus;
   if ((status === 'queued' && (value.tx_hash !== null || value.block_number !== null)) ||
     (status === 'broadcast' && (value.tx_hash === null || value.block_number !== null)) ||
-    (status === 'settled' && (value.tx_hash === null || value.block_number === null))) return false;
+    (status === 'settled' && (value.tx_hash === null || value.block_number === null)) ||
+    (status === 'failed' && value.block_number !== null) ||
+    (status === 'review' && value.tx_hash === null)) return false;
   if (value.payment === null) return true;
   const payment = value.payment;
   if (!isRecord(payment) || !isHash32(payment.paymentId) ||
