@@ -156,3 +156,7 @@ The runtime overview guard requires a present block hash to be a 32-byte hexadec
 ## Dashboard payment transaction-hash validation
 
 A payment row's non-null transaction hash must be exactly 32-byte hexadecimal text before it is retained for rendering. The malformed-hash regression and strict typecheck passed locally. Public CI passed 1,753 tests (1,303 + 450), both build/typecheck/source-count shards, and the aggregate gate; the source-count report is 32,264 original + 622,912 attributed Besu = 655,176. This is shape validation, not chain-inclusion evidence. [Source](https://github.com/samadalam481470sa-cmd/clearledger/commit/a08a190ffcafb8dec20ab07c1dbe0cb5b4a4e6f1) · [CI](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/52271122622) · [Evidence and limits](STATUS.md#dashboard-payment-transaction-hash-shape).
+
+## Dashboard payment-row lifecycle checks
+
+The dashboard rejects queued rows with transaction/block evidence, broadcast rows missing a valid transaction hash or incorrectly carrying a block number, and settled rows lacking transaction or block evidence. The focused dashboard test file, strict typecheck and public CI (1,753 tests; both build, source-count and aggregate gates) passed. This is response consistency checking, not canonical-chain proof. [Source](https://github.com/samadalam481470sa-cmd/clearledger/commit/f7875192602cf25b9ea238bd9092a74826871672) · [CI](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/52280780864) · [Evidence and limits](STATUS.md#dashboard-payment-row-state-consistency).
