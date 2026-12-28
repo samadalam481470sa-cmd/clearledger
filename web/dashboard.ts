@@ -34,7 +34,7 @@ const isNullableString = (value: unknown): value is string | null => value === n
 const paymentStatuses = new Set<PaymentStatus>(['queued', 'broadcast', 'settled', 'failed', 'review']);
 const maxUint256 = 1n << 256n;
 
-const isPaymentId = (value: unknown): value is string => {
+const isHash32 = (value: unknown): value is string => {
   if (typeof value !== 'string' || value.length !== 66 || !value.startsWith('0x')) return false;
   for (let i = 2; i < value.length; i++) {
     const char = value.charCodeAt(i);
@@ -61,15 +61,16 @@ export function isPaymentRow(value: unknown): value is PaymentRow {
     (value.integrityError !== undefined && typeof value.integrityError !== 'string')) return false;
   if (value.payment === null) return true;
   const payment = value.payment;
-  if (!isRecord(payment) || !isPaymentId(payment.paymentId) ||
+  if (!isRecord(payment) || !isHash32(payment.paymentId) ||
     !validAddress(payment.payer) || !validAddress(payment.payee) || !validAddress(payment.token) ||
     !isUint256(payment.amount) || !isUint256(payment.nonce) || !isUint256(payment.deadline)) return false;
   return value.id === payment.payer.toLowerCase() + ':' + payment.paymentId.toLowerCase();
 }
 
 export function isJournalRow(value: unknown): value is JournalRow {
-  return isRecord(value) && ['payment_id', 'token', 'debit_account', 'credit_account', 'amount', 'tx_hash', 'block_hash']
-    .every(field => typeof value[field] === 'string') && isNonnegativeSafeInteger(value.block_number);
+  return isRecord(value) && isHash32(value.payment_id) && validAddress(value.token) &&
+    validAddress(value.debit_account) && validAddress(value.credit_account) && isUint256(value.amount) &&
+    isHash32(value.tx_hash) && isNonnegativeSafeInteger(value.block_number) && isHash32(value.block_hash);
 }
 
 const isAuditEvent = (value: unknown): value is Overview['audit'][number] =>

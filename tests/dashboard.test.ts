@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CursorPager, PAGE_SIZE, pagePath, formatAssetAmount,
-  isOverviewReport, isPaymentRow, type CursorPage, type PagerState } from '../web/dashboard.ts';
+  isJournalRow, isOverviewReport, isPaymentRow, type CursorPage, type PagerState } from '../web/dashboard.ts';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -42,6 +42,21 @@ test('payment rows validate the complete authorization before amount formatting'
   ];
   for (const row of malformed) assert.equal(isPaymentRow(row), false);
   assert.equal(isOverviewReport({ ...validOverview, payments: [malformed[0]] }), false);
+});
+
+test('journal rows validate bounded amounts and block/transaction identifiers before formatting', () => {
+  const hash = '0x' + '22'.repeat(32);
+  const valid = { payment_id: hash, token: assetA, debit_account: assetA, credit_account: assetB,
+    amount: (2n ** 256n - 1n).toString(), tx_hash: hash, block_number: 1, block_hash: hash };
+  assert.equal(isJournalRow(valid), true);
+  const malformed = [
+    { ...valid, amount: '1e6' }, { ...valid, amount: '01' },
+    { ...valid, amount: (2n ** 256n).toString() }, { ...valid, token: 'x' },
+    { ...valid, payment_id: 'bad' }, { ...valid, tx_hash: '0x' + 'g'.repeat(64) },
+    { ...valid, block_number: -1 }, { ...valid, block_hash: '0x' + 'ab'.repeat(31) }
+  ];
+  for (const row of malformed) assert.equal(isJournalRow(row), false);
+  assert.equal(isOverviewReport({ ...validOverview, journals: [malformed[0]] }), false);
 });
 
 test('overview responses validate every collection and value the dashboard dereferences', () => {

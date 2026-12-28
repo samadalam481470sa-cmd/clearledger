@@ -138,3 +138,8 @@ Shared payment-row response validation now enforces canonical uint256 and addres
 ## Payment authorization parsing guard
 
 Dashboard row validation now validates payment ID, address and decimal uint256 content before formatting data. Local regression cases cover trailing junk, leading zeroes, exponent notation, negative and overflowing values. Public CI passed 1,751 tests, typecheck and build; its source-count gate exposed a stale two-line report, now corrected with final CI passed 1,751/1,751 tests (1,301 + 450), strict typecheck, both builds, exact count and aggregate gate. The guard does not verify cryptographic authorization or chain inclusion. [Evidence and limits](STATUS.md#dashboard-authorization-validation-before-amount-formatting).
+
+
+## Journal page integrity checks
+
+Journal pagination validates identifier widths, account addresses, bounded canonical amount strings and safe block numbers before UI formatting. The focused suite, typecheck, build and source count pass locally; exact public CI is pending. This does not validate chain canonicality or tamper-proof storage. [Evidence and limits](STATUS.md#journal-response-validation-before-amount-formatting).
