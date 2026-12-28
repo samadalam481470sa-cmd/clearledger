@@ -38,6 +38,7 @@ test('payment rows validate the complete authorization before amount formatting'
     { ...valid, payment: { ...valid.payment, payee: 'not-an-address' } },
     { ...valid, payment: { ...valid.payment, paymentId: '0x' + '22'.repeat(31) } },
     { ...valid, payment: { ...valid.payment, paymentId: paymentId + 'x' } },
+    { ...valid, tx_hash: '0x' + 'gg'.repeat(32) },
     { ...valid, id: payer + ':' + '0x' + '33'.repeat(32) }
   ];
   for (const row of malformed) assert.equal(isPaymentRow(row), false);

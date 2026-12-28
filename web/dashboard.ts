@@ -65,7 +65,7 @@ const isBaseUnitAmount = (value: unknown): value is string => {
 
 export function isPaymentRow(value: unknown): value is PaymentRow {
   if (!isRecord(value) || typeof value.id !== 'string' || !paymentStatuses.has(value.status as PaymentStatus) ||
-    !isNullableString(value.tx_hash) || typeof value.created_at !== 'string' ||
+    !(value.tx_hash === null || isHash32(value.tx_hash)) || typeof value.created_at !== 'string' ||
     (value.block_number !== null && !isNonnegativeSafeInteger(value.block_number)) ||
     !isNullableString(value.error) ||
     (value.integrityError !== undefined && typeof value.integrityError !== 'string')) return false;
