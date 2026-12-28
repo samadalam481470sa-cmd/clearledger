@@ -94,7 +94,7 @@ export function isJournalRow(value: unknown): value is JournalRow {
 
 const isAuditEvent = (value: unknown): value is Overview['audit'][number] =>
   isRecord(value) && isNonnegativeSafeInteger(value.sequence) && typeof value.action === 'string' &&
-  typeof value.at === 'string' && typeof value.payment_id === 'string' && typeof value.detail === 'string';
+  typeof value.at === 'string' && isPaymentRowId(value.payment_id) && typeof value.detail === 'string';
 
 /** Validate the overview fields used by dashboard rendering before storing an HTTP response. */
 export function isOverviewReport(value: unknown): value is Overview {

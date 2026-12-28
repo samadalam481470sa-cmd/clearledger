@@ -70,6 +70,9 @@ test('journal rows validate bounded amounts and block/transaction identifiers be
 
 test('overview responses validate every collection and value the dashboard dereferences', () => {
   assert.equal(isOverviewReport(validOverview), true);
+  const auditId = assetA + ':' + '0x' + '55'.repeat(32);
+  assert.equal(isOverviewReport({ ...validOverview, audit: [{ sequence: 1, action: 'accepted',
+    at: 'now', payment_id: auditId, detail: 'accepted payment' }] }), true);
   assert.equal(isOverviewReport({ ...validOverview, payments: [{ id: assetA + ':' + '0x' + '55'.repeat(32), status: 'review',
     tx_hash: '0x' + '44'.repeat(32), created_at: '2026-01-01T00:00:00Z', block_number: null, error: null,
     payment: null, integrityError: 'Stored authorization is invalid' }] }), true);
@@ -83,6 +86,7 @@ test('overview responses validate every collection and value the dashboard deref
     { ...validOverview, journals: [{ payment_id: 'x', token: assetA, debit_account: assetA,
       credit_account: assetB, amount: '1', tx_hash: 'h', block_number: '2', block_hash: 'h' }] },
     { ...validOverview, audit: [null] },
+    { ...validOverview, audit: [{ sequence: 1, action: 'accepted', at: 'now', payment_id: 'bad', detail: 'ok' }] },
     { ...validOverview, audit: [{ sequence: 1, action: 42, at: 'now', payment_id: 'x', detail: 'ok' }] },
     { ...validOverview, block: { number: 'latest', hash: 'h', timestamp: 1 } },
     { ...validOverview, block: { number: 1, hash: '0x' + 'gg'.repeat(32), timestamp: 1 } }];
