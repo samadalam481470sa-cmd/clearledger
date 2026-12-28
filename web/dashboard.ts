@@ -53,6 +53,16 @@ const isUint256 = (value: unknown): value is string => {
   return BigInt(value) < maxUint256;
 };
 
+const isBaseUnitAmount = (value: unknown): value is string => {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 94 ||
+    (value.length > 1 && value.startsWith('0'))) return false;
+  for (let i = 0; i < value.length; i++) {
+    const char = value.charCodeAt(i);
+    if (char < 48 || char > 57) return false;
+  }
+  return true;
+};
+
 export function isPaymentRow(value: unknown): value is PaymentRow {
   if (!isRecord(value) || typeof value.id !== 'string' || !paymentStatuses.has(value.status as PaymentStatus) ||
     !isNullableString(value.tx_hash) || typeof value.created_at !== 'string' ||
@@ -156,7 +166,7 @@ export function assetMetadataFor(token: string, overview?: AssetContext | null):
 
 export function formatAssetAmount(amount: string, token: string, overview?: AssetContext | null) {
   const metadata = assetMetadataFor(token, overview);
-  if (!metadata || typeof amount !== 'string' || !/^[0-9]+(?![\s\S])/.test(amount))
+  if (!metadata || !isBaseUnitAmount(amount))
     return { value: amount, unit: 'base units' };
   const n = BigInt(amount);
   if (metadata.decimals === 0) return { value: n.toString(), unit: metadata.symbol };

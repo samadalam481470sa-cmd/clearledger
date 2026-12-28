@@ -536,6 +536,13 @@ test('unknown and RPC assets retain exact base-unit strings without invented dec
   assert.equal(formatAssetAmount('0', assetA).value, '0');
 });
 
+test('configured asset formatting bounds base-unit parsing before BigInt conversion', () => {
+  const overview = { mode: 'demo', token: assetA };
+  for (const input of ['1e6', '01', '-1', '9'.repeat(95), '9'.repeat(1_000_000)])
+    assert.deepEqual(formatAssetAmount(input, assetA, overview), { value: input, unit: 'base units' });
+  assert.equal(formatAssetAmount('9'.repeat(94), assetA, overview).unit, 'dUSD');
+});
+
 test('only the configured demo asset uses exact six-decimal dUSD formatting', () => {
   const overview = { mode: 'demo', token: assetA.toUpperCase().replace('0X', '0x') };
   for (const [input, value] of [

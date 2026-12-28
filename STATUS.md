@@ -1777,6 +1777,12 @@ Project writes are confined to the new `outputs/clearledger/` directory and task
 - The synthetic validation case does not exercise a tampered live database or independently prove chain completeness/reorganization handling.
 - Reviewed source [`77a048cbdb4c00ab710a410114abc5f3a7bf1e0e`](https://github.com/samadalam481470sa-cmd/clearledger/commit/77a048cbdb4c00ab710a410114abc5f3a7bf1e0e) passed public CI [`52235827566`](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/52235827566): **1,752/1,752 tests** across shards (1,302 + 450), zero failures/skips, both pinned-toolchain checks, fresh npm installs, strict typechecks, Solidity 0.8.30/Paris and Vite builds, exact source-count checks at **32,247 original + 622,912 Besu = 655,159**, and the aggregate verify gate. Job steps and decoded shard logs were inspected.
 
+## Bounded dashboard base-unit formatting
+
+- `formatAssetAmount` now checks for canonical decimal text up to 94 digits before converting to `BigInt`. Payment/journal rows are separately limited to uint256. The formatter preserves unsupported or malformed input as base units without attempting an unbounded numeric conversion, while retaining the 94-digit aggregate range already accepted by totals validation.
+- A configured-asset regression rejects exponent notation, leading zeroes, negative text, 95 digits and a synthetic one-million-digit string without throwing; a 94-digit amount still formats using the configured dUSD decimals. The focused suite passed **29/29 tests**, zero failures/skips/cancellations. Strict typecheck, Solidity 0.8.30/Paris compilation, Vite build and refreshed source-count passed locally.
+- This is a defensive frontend formatting bound, not a server response-size limit or proof that huge payloads can be fetched safely. Exact public CI for this increment is pending.
+
 ## Remaining verification limits
 
 - Browser appearance/interaction remains unverified because browser-origin access was denied. No alternate browser route was used. Publishing through the authorized GitHub connector did not verify the dashboard visually.
