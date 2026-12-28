@@ -152,3 +152,7 @@ The shared display formatter bounds and validates decimal base-unit strings befo
 ## Dashboard block-hash validation
 
 The runtime overview guard requires a present block hash to be a 32-byte hexadecimal value. A focused malformed-hash regression and strict typecheck passed locally. The source commit’s first CI run failed only the stale source-count gate after both test shards, typecheck and build passed; the exact-count follow-up passed all 1,753 tests, both build/type/count shards and aggregate verification. The documentation follow-up run also passed. This validates shape only, not canonical-chain evidence or mounted-browser behavior. [Source](https://github.com/samadalam481470sa-cmd/clearledger/commit/b8a67db036b30b817e7692e8e8c21cf1edacd630) · [CI](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/52262780150) · [Evidence and limits](STATUS.md#dashboard-overview-block-hash-validation).
+
+## Dashboard payment transaction-hash validation
+
+A payment row's non-null transaction hash must be exactly 32-byte hexadecimal text before it is retained for rendering. The malformed-hash regression, strict typecheck, and source-count update pass locally; public CI is pending. This is shape validation, not chain-inclusion evidence. [Source](https://github.com/samadalam481470sa-cmd/clearledger/commit/a08a190ffcafb8dec20ab07c1dbe0cb5b4a4e6f1) · [Evidence and limits](STATUS.md#dashboard-payment-transaction-hash-shape).
