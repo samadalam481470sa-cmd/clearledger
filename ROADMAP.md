@@ -147,4 +147,4 @@ Journal pagination validates identifier widths, account addresses, bounded canon
 
 ## Bounded amount formatting
 
-The shared display formatter bounds and validates decimal base-unit strings before `BigInt` conversion. It retains the totals report's 94-digit aggregate range and leaves malformed/oversize values as base units. The focused suite, typecheck, build and source count pass locally; exact public CI is pending. This does not bound network response bodies. [Evidence and limits](STATUS.md#bounded-dashboard-base-unit-formatting).
+The shared display formatter bounds and validates decimal base-unit strings before `BigInt` conversion. It accepts 256 digits to preserve the 255-decimal metadata case; payment/journal rows and aggregate totals have their own narrower bounds. The focused suites, typecheck, build and source count pass locally. CI run `52244128962` found the original cap rejected the existing 255-decimal case; the wider bound is published and its CI is pending. This does not bound network response bodies. [Evidence and limits](STATUS.md#bounded-dashboard-base-unit-formatting).

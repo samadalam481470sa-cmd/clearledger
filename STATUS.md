@@ -1779,9 +1779,9 @@ Project writes are confined to the new `outputs/clearledger/` directory and task
 
 ## Bounded dashboard base-unit formatting
 
-- `formatAssetAmount` now checks for canonical decimal text up to 94 digits before converting to `BigInt`. Payment/journal rows are separately limited to uint256. The formatter preserves unsupported or malformed input as base units without attempting an unbounded numeric conversion, while retaining the 94-digit aggregate range already accepted by totals validation.
-- A configured-asset regression rejects exponent notation, leading zeroes, negative text, 95 digits and a synthetic one-million-digit string without throwing; a 94-digit amount still formats using the configured dUSD decimals. The focused suite passed **29/29 tests**, zero failures/skips/cancellations. Strict typecheck, Solidity 0.8.30/Paris compilation, Vite build and refreshed source-count passed locally.
-- This is a defensive frontend formatting bound, not a server response-size limit or proof that huge payloads can be fetched safely. Exact public CI for this increment is pending.
+- `formatAssetAmount` now checks canonical decimal text up to 256 digits before converting to `BigInt`. This bound preserves the existing 255-decimal asset formatting case while avoiding arbitrary-length integer conversion. Payment/journal rows remain separately limited to uint256; totals reports retain their 94-digit aggregate bound.
+- The regression rejects exponent notation, leading zeroes, negative text, 257 digits and a synthetic one-million-digit string without throwing, while accepting 256 digits. The focused dashboard and asset-formatting suites passed **61/61 tests**, zero failures/skips/cancellations. Strict typecheck, Solidity 0.8.30/Paris compilation, Vite build and source-count passed locally.
+- Public CI run [`52244128962`](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/52244128962) exposed the overly restrictive 94-digit cap through the existing 255-decimal asset test (449/450 in shard 2); the bound is now 256 digits. This is a frontend conversion bound, not a response-body size limit. Exact CI for the correction is pending.
 
 ## Remaining verification limits
 

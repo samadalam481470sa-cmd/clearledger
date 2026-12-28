@@ -54,7 +54,7 @@ const isUint256 = (value: unknown): value is string => {
 };
 
 const isBaseUnitAmount = (value: unknown): value is string => {
-  if (typeof value !== 'string' || value.length === 0 || value.length > 94 ||
+  if (typeof value !== 'string' || value.length === 0 || value.length > 256 ||
     (value.length > 1 && value.startsWith('0'))) return false;
   for (let i = 0; i < value.length; i++) {
     const char = value.charCodeAt(i);
