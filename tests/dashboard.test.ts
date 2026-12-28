@@ -24,7 +24,8 @@ const validOverview = { mode: 'rpc', chainId: 1, router: assetA, confirmations: 
 
 test('payment rows validate the complete authorization before amount formatting', () => {
   const payer = '0x' + '11'.repeat(20), paymentId = '0x' + '22'.repeat(32);
-  const valid = { id: payer + ':' + paymentId, status: 'settled', tx_hash: null, created_at: 'now',
+  const txHash = '0x' + '33'.repeat(32);
+  const valid = { id: payer + ':' + paymentId, status: 'broadcast', tx_hash: txHash, created_at: 'now',
     block_number: null, error: null, payment: { paymentId, payer, payee: assetA, token: assetB,
       amount: (2n ** 256n - 1n).toString(), nonce: '0', deadline: '1' } };
   assert.equal(isPaymentRow(valid), true);
@@ -39,6 +40,10 @@ test('payment rows validate the complete authorization before amount formatting'
     { ...valid, payment: { ...valid.payment, paymentId: '0x' + '22'.repeat(31) } },
     { ...valid, payment: { ...valid.payment, paymentId: paymentId + 'x' } },
     { ...valid, tx_hash: '0x' + 'gg'.repeat(32) },
+    { ...valid, status: 'queued' },
+    { ...valid, status: 'broadcast', tx_hash: null },
+    { ...valid, status: 'settled', block_number: null },
+    { ...valid, status: 'queued', tx_hash: null, block_number: 1 },
     { ...valid, id: payer + ':' + '0x' + '33'.repeat(32) }
   ];
   for (const row of malformed) assert.equal(isPaymentRow(row), false);
