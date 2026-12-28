@@ -32,6 +32,9 @@ const isNonnegativeSafeInteger = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 0;
 const isNullableString = (value: unknown): value is string | null => value === null || typeof value === 'string';
 const paymentStatuses = new Set<PaymentStatus>(['queued', 'broadcast', 'settled', 'failed', 'review']);
+const paymentRowIdPattern = /^0x[0-9a-f]{40}:0x[0-9a-f]{64}(?![\\s\\S])/;
+const isPaymentRowId = (value: unknown): value is string =>
+  typeof value === 'string' && value.length === 109 && paymentRowIdPattern.test(value);
 const maxUint256 = 1n << 256n;
 
 const isHash32 = (value: unknown): value is string => {
@@ -64,7 +67,7 @@ const isBaseUnitAmount = (value: unknown): value is string => {
 };
 
 export function isPaymentRow(value: unknown): value is PaymentRow {
-  if (!isRecord(value) || typeof value.id !== 'string' || !paymentStatuses.has(value.status as PaymentStatus) ||
+  if (!isRecord(value) || !isPaymentRowId(value.id) || !paymentStatuses.has(value.status as PaymentStatus) ||
     !(value.tx_hash === null || isHash32(value.tx_hash)) || typeof value.created_at !== 'string' ||
     (value.block_number !== null && !isNonnegativeSafeInteger(value.block_number)) ||
     !isNullableString(value.error) ||

@@ -70,10 +70,12 @@ test('journal rows validate bounded amounts and block/transaction identifiers be
 
 test('overview responses validate every collection and value the dashboard dereferences', () => {
   assert.equal(isOverviewReport(validOverview), true);
-  assert.equal(isOverviewReport({ ...validOverview, payments: [{ id: 'key', status: 'review',
+  assert.equal(isOverviewReport({ ...validOverview, payments: [{ id: assetA + ':' + '0x' + '55'.repeat(32), status: 'review',
     tx_hash: '0x' + '44'.repeat(32), created_at: '2026-01-01T00:00:00Z', block_number: null, error: null,
     payment: null, integrityError: 'Stored authorization is invalid' }] }), true);
   const malformed = [null, [], { ...validOverview, router: 42 }, { ...validOverview, payments: {} },
+    { ...validOverview, payments: [{ id: 'invalid', status: 'review', tx_hash: '0x' + '44'.repeat(32),
+      created_at: 'now', block_number: null, error: null, payment: null }] },
     { ...validOverview, payments: [null] },
     { ...validOverview, payments: [{ id: 'key', status: 'broadcast', tx_hash: null,
       created_at: 'now', block_number: null, error: null, payment: { payer: 42 } }] },
