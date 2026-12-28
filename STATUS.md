@@ -1804,7 +1804,7 @@ Project writes are confined to the new `outputs/clearledger/` directory and task
 ## Dashboard failed/review row evidence
 
 - Payment-row validation now also rejects failed rows with block numbers and review rows without a transaction hash, consistent with the store transitions that can produce those statuses. A regression asserts both invalid shapes and accepts a settled row with a transaction hash and block number.
-- The full dashboard test file passed **29/29 tests**, zero failures/skips/cancellations; strict typecheck passed locally. Source count is **32,278 original + 622,912 attributed Besu = 655,190**. Public CI run [52290221124](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/52290221124) is queued; no public result is claimed.
+- The full dashboard test file passed **29/29 tests**, zero failures/skips/cancellations; strict typecheck passed locally. Public CI run [52290221124](https://github.com/samadalam481470sa-cmd/clearledger/actions/runs/52290221124) passed **1,753/1,753 tests** (1,303 + 450), both pinned toolchain/npm/typecheck/build/source-count shards, and aggregate verification. Both shards reported exactly **32,278 original + 622,912 attributed Besu = 655,190**.
 - This checks persisted-row consistency before rendering; it does not independently prove transaction receipts or canonical settlement.
 ## Remaining verification limits
 
